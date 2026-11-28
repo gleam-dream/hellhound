@@ -489,7 +489,7 @@
       [device grant, token exchange, back/front-channel logout], [explicit unsupported gaps], [growth decision and protocol evidence],
       [social-provider quirks; broader refresh scope/resource profiles], [optional / unresolved], [concrete provider/consumer need; no implicit generic extension],
       [replaceable protocol backend and application mocks], [retained architectural replaceability; no public backend selector], [protocol operation contracts plus same independent corpus],
-      [stateless cookie-only take-once; signing-key trust anchor], [unsupported], [AEAD lacks replay authority; no offline-key requirement],
+      [Hellhound-enforced take-once of a login cookie; signing-key trust anchor], [unsupported], [pending logins are stateless sealed cookies (ADR 26), and AEAD alone lacks replay authority, so single use rests on the provider's single-use code and the cookie-held PKCE verifier; no offline-key requirement],
       [authorization server; implicit/hybrid/password; JS runtime], [excluded], [no inference from oracle capability],
     ))
     #points([Backend replaceability is an architecture obligation, not an exposed alternate selector. Sole runtime backend is native Gleam over gose/kryptos; oidcc is test-only. Any replacement preserves opaque constructor ownership and operation-specific contracts. A default replacement after published use retains the predecessor for at least one release; shadow comparison is limited to side-effect-free verification/parsing. #adr(1)], [The retained scope is not narrowed to today's signatures. Unbuilt families remain in Pending updates; runtime/example changes require separate evidence and authorization. #adr(9)])
