@@ -424,7 +424,7 @@
     #md-table(3, ([*Evidence family*], [*Source and operation*], [*Acceptance limit*],
       [Supply chain], [major-bounded runtime ranges and exact lock; pinned oidcc 3.9.0/jose dev oracles; license records], [review changed resolved versions and advisories; runtime pins do not inherit certification],
       [Owned facade], [URI/callback/scope tables, RFC7636 vector, races, CAS, unreadable records, secret sentinels], [type opacity alone proves neither secrecy nor store atomicity],
-      [JOSE / differential], [gose/kryptos, independent panva/jose tokens, RFC7515/7517/7520 and Wycheproof vectors, raw oidcc corpus; RFC9449 vectors when DPoP is built], [record strict audience/required-ID-token/refresh differences; wrapper tests do not revalidate all cryptography],
+      [JOSE / differential], [gose/kryptos, independent panva/jose tokens, the pinned RFC 7520 §4.1 signing vector, raw oidcc corpus; RFC9449 vectors when DPoP is built], [record strict audience/required-ID-token/refresh differences; wrapper tests do not revalidate all cryptography; no RFC 7515/7517 or Wycheproof corpus runs here, an open evidence gap recorded in #lnk("../ORACLE.md")[ORACLE.md]],
       [Provider interoperability], [Keycloak, node-oidc-provider, Dex, Hydra; recorded receipts], [local fixtures do not establish arbitrary-provider compatibility],
       [OIDF RP plans], [Basic, Config, Form Post, refresh, RP logout and third-party initiation harness], [skipped/review/interrupted cases are not passes or certification],
       [Operational], [restart, fetch owner loss, barriers, bounds, lease loss, mailbox/atom/memory tests], [local benchmark samples are not deployment capacity],
