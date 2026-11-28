@@ -202,8 +202,8 @@ The application stores the session reference in its protected browser session.
 ### How a pending login is kept
 
 The server stores nothing between `begin_login` and the callback. The pending
-login (state, nonce, PKCE verifier, redirect URI, issuer, client id and expiry)
-is sealed with AES-256-GCM into a cookie that `login_response` sets:
+login (state, nonce, PKCE verifier, redirect URI, requested scopes, `max_age`,
+issuer, client id and expiry) is sealed with AES-256-GCM into a cookie that `login_response` sets:
 
 - The cookie name is `__Host-hellhound_login_` plus a digest of the state, so
   logins started in several tabs keep separate cookies and each completes.

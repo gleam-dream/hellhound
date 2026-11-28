@@ -326,7 +326,7 @@
       [provider-cache call], [request timeout + 1 s], [none],
       [`complete_login` effect admission], [30 s], [`config.with_login_timeout`],
       [pending login lifetime], [10 min], [`config.with_login_lifetime`],
-      [issuer, client id and longest redirect URI together], [2 KiB, so a login cookie fits 4 KiB], [none],
+      [issuer, client id, longest redirect URI and configured scopes together; the sealed login cookie], [2 KiB, so a login cookie fits 4 KiB; `begin_login` refuses a cookie over 4 KiB], [none],
       [callback input and login option values], [16 KiB total and 4 KiB per callback value; 2 KiB per option value], [none],
       [session], [12 h absolute, 1 h idle; sessions per identity unbounded], [`config.with_session_lifetime`],
       [refresh margin before expiry], [30 s], [`config.with_refresh_margin`],
