@@ -3,6 +3,24 @@
 Notable changes to Hellhound. Versions follow semantic versioning; before 1.0 a
 minor version may break compatibility.
 
+## Unreleased
+
+### Changed
+
+- **Access tokens are checked under a profile.** `resource.with_profile`
+  chooses one of `rfc9068()` (the default), `auth0()`, `okta()`,
+  `entra_id_v1()`, `entra_id_v2()` or a `custom` profile, each with its
+  accepted `typ` values and its client and token-id claims.
+  `allow_any_token_type` is removed. Under RFC 9068, `client_id` and `jti` are
+  required and `azp` no longer stands in for `client_id`. `resource.client_id`
+  returns a `String`; `resource.jwt_id` is now `resource.token_id`, typed by
+  the profile. See the [migration guide](docs/MIGRATION.md).
+
+### Added
+
+- `hellhound/testing`: `with_client_claim`, `with_token_id_claim` and
+  `issue_id_token`, to mint each provider's token shape and an ID token.
+
 ## 0.4.0
 
 Pending logins move from a server-side store into sealed per-login browser

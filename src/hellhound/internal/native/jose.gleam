@@ -128,8 +128,12 @@ pub type AccessExpectations {
     /// `aud` must be exactly `[audience]`; otherwise it must contain it.
     exact_audience: Bool,
     algorithms: List(String),
-    /// The header `typ` must be `at+jwt` (or `application/at+jwt`).
-    require_type: Bool,
+    /// The header `typ` values accepted, as media types normalized by
+    /// `media_type`; `None` accepts a header without `typ`. Never empty.
+    token_types: List(Option(String)),
+    /// String claims that must be present and nonempty, checked before the
+    /// audience.
+    required_claims: List(String),
     now: Timestamp,
     tolerance: Int,
   )
@@ -138,8 +142,8 @@ pub type AccessExpectations {
 /// Verify a JWT access token and return its claims. Order: refuse
 /// encrypted tokens, `none` and algorithms outside the allowlist before
 /// touching keys; check `typ`; verify the signature and `iss`, `exp`
-/// (strictly), `nbf` and `iat` (with tolerance); then the required `sub` and
-/// `iat`; the audience policy last, so an audience mismatch is reported only
+/// (strictly), `nbf` and `iat` (with tolerance); then the required `sub`,
+/// `iat` and profile claims; the audience policy last, so an audience mismatch is reported only
 /// for a token that passed everything else.
 pub fn verify_access_token(
   token: String,
@@ -156,10 +160,9 @@ pub fn verify_access_token(
       }
   })
   use _ <- result.try(
-    case expect.require_type, option.map(header.typ, string.lowercase) {
-      False, _ -> Ok(Nil)
-      True, Some("at+jwt") | True, Some("application/at+jwt") -> Ok(Nil)
-      True, _ -> reject("token_type")
+    case list.contains(expect.token_types, option.map(header.typ, media_type)) {
+      True -> Ok(Nil)
+      False -> reject("token_type")
     },
   )
   use verified <- result.try(verify_signed(
@@ -193,6 +196,14 @@ pub fn verify_access_token(
     Some(_) -> Ok(Nil)
     None -> missing("iat")
   })
+  use _ <- result.try(
+    list.try_each(expect.required_claims, fn(name) {
+      case protocol.string_claim(claims, name) {
+        Some(value) if value != "" -> Ok(Nil)
+        _ -> missing(name)
+      }
+    }),
+  )
   case protocol.audiences(claims), expect.exact_audience {
     [audience], True if audience == expect.audience -> Ok(claims)
     _, True -> reject("audience_mismatch")
@@ -201,6 +212,16 @@ pub fn verify_access_token(
         True -> Ok(claims)
         False -> reject("audience_mismatch")
       }
+  }
+}
+
+/// A header `typ` as a media type (RFC 7515 §4.1.9): compared without
+/// case, with `application/` implied when it has no `/`.
+pub fn media_type(typ: String) -> String {
+  let typ = string.lowercase(typ)
+  case string.contains(typ, "/") {
+    True -> typ
+    False -> "application/" <> typ
   }
 }
 
