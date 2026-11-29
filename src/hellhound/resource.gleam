@@ -346,8 +346,8 @@ pub fn with_algorithms(
   Validator(..validator, algorithms: list.map(algorithms, algorithm_name))
 }
 
-/// Scopes every accepted token must carry (`scope`, space-separated, or a
-/// `scp` list).
+/// Scopes every accepted token must carry (`scope` or `scp`, each either
+/// space-separated or a list).
 pub fn with_required_scopes(
   validator: Validator(id),
   scopes: List(String),
@@ -627,14 +627,21 @@ pub fn verifier(
 }
 
 fn token_scopes(claims: Dynamic) -> List(String) {
-  let spaced =
-    decode.at(["scope"], decode.string)
+  let spaced = fn(claim) {
+    decode.at([claim], decode.string)
     |> decode.map(fn(s) {
       string.split(s, " ") |> list.filter(fn(x) { x != "" })
     })
-  let listed = decode.at(["scope"], decode.list(decode.string))
-  let scp = decode.at(["scp"], decode.list(decode.string))
-  decode.run(claims, decode.one_of(spaced, [listed, scp]))
+  }
+  let listed = fn(claim) { decode.at([claim], decode.list(decode.string)) }
+  decode.run(
+    claims,
+    decode.one_of(spaced("scope"), [
+      listed("scope"),
+      spaced("scp"),
+      listed("scp"),
+    ]),
+  )
   |> result.unwrap([])
 }
 

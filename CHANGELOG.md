@@ -18,8 +18,14 @@ minor version may break compatibility.
 
 ### Added
 
-- `hellhound/testing`: `with_client_claim`, `with_token_id_claim` and
-  `issue_id_token`, to mint each provider's token shape and an ID token.
+- `hellhound/testing`: `with_client_claim`, `with_token_id_claim`,
+  `with_scope_claim` and `issue_id_token`, to mint each provider's token shape
+  and an ID token.
+
+### Fixed
+
+- **Entra ID scopes are read.** A space-separated `scp` claim, as Entra ID
+  issues it, now yields its scopes; only a `scp` list was read before.
 
 ## 0.4.0
 

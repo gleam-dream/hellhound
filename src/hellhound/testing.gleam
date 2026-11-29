@@ -1149,6 +1149,7 @@ pub opaque type TokenSpec {
     token_type: Option(String),
     client_claim: Option(String),
     token_id_claim: Option(String),
+    scope_claim: String,
     forgery: Option(Forgery),
   )
 }
@@ -1176,6 +1177,7 @@ pub fn access_token(subject: String) -> TokenSpec {
     token_type: Some("at+jwt"),
     client_claim: Some("client_id"),
     token_id_claim: Some("jti"),
+    scope_claim: "scope",
     forgery: None,
   )
 }
@@ -1222,6 +1224,12 @@ pub fn with_token_id_claim(
   TokenSpec(..spec, token_id_claim: claim)
 }
 
+/// The claim that carries the scopes as one space-separated string, such as
+/// `scp` (Entra ID); `scope` by default.
+pub fn with_scope_claim(spec: TokenSpec, claim: String) -> TokenSpec {
+  TokenSpec(..spec, scope_claim: claim)
+}
+
 pub fn forged(spec: TokenSpec, forgery: Forgery) -> TokenSpec {
   TokenSpec(..spec, forgery: Some(forgery))
 }
@@ -1255,6 +1263,7 @@ pub fn issue_access_token(provider: Provider, spec: TokenSpec) -> String {
           token_type: spec.token_type,
           client_claim: spec.client_claim,
           token_id_claim: spec.token_id_claim,
+          scope_claim: spec.scope_claim,
         ),
         spec.forgery,
       )
@@ -2041,6 +2050,7 @@ type Shape {
     token_type: Option(String),
     client_claim: Option(String),
     token_id_claim: Option(String),
+    scope_claim: String,
   )
 }
 
@@ -2049,6 +2059,7 @@ const rfc9068_shape =
     token_type: Some("at+jwt"),
     client_claim: Some("client_id"),
     token_id_claim: Some("jti"),
+    scope_claim: "scope",
   )
 
 fn access_claims_json(
@@ -2065,7 +2076,7 @@ fn access_claims_json(
     #("iss", json.string(claims.issuer)),
     #("sub", json.string(claims.subject)),
     #("aud", json.array(claims.audiences, json.string)),
-    #("scope", json.string(string.join(claims.scopes, " "))),
+    #(shape.scope_claim, json.string(string.join(claims.scopes, " "))),
     #("iat", json.int(claims.issued_at)),
     #("exp", json.int(claims.expires_at)),
   ]

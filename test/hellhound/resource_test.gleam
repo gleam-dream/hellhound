@@ -280,6 +280,26 @@ pub fn entra_id_profiles_accept_entra_tokens_test() {
   stop(provider, client)
 }
 
+/// Entra ID puts delegated scopes in `scp` as one space-separated string.
+pub fn entra_id_scopes_are_read_from_a_spaced_scp_test() {
+  let #(provider, client, validator) = started()
+  let validator =
+    resource.with_profile(validator, resource.entra_id_v2())
+    |> resource.with_required_scopes(["read"])
+  let raw =
+    testing.issue_access_token(
+      provider,
+      token(provider)
+        |> testing.with_token_type(Some("JWT"))
+        |> testing.with_client_claim(Some("azp"))
+        |> testing.with_token_id_claim(Some("uti"))
+        |> testing.with_scope_claim("scp"),
+    )
+  let assert Ok(claims) = resource.verify(validator, raw)
+  assert resource.scopes(claims) == ["read", "write"]
+  stop(provider, client)
+}
+
 /// A custom profile names at least one accepted type, which may be an
 /// absent header.
 pub fn custom_profile_accepts_only_its_types_test() {
