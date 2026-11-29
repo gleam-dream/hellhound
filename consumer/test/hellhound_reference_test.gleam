@@ -226,7 +226,7 @@ fn bearer_value(bearer: Bearer) -> String {
   value
 }
 
-fn attest(claims: resource.AccessClaims) -> Attestation {
+fn attest(claims: resource.AccessClaims(id)) -> Attestation {
   Attestation(
     subject: resource.subject(claims),
     audiences: resource.audiences(claims),

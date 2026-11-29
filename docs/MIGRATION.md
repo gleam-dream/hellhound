@@ -1,3 +1,44 @@
+# Migrating from Hellhound 0.4 to 0.5
+
+Hellhound 0.5.0 breaks the resource-server API. Applications that do not use `hellhound/resource` change only the dependency, to `hellhound >= 0.5.0 and < 0.6.0`.
+
+| Change                                                                                  | Who must act                                                              |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [Access tokens are checked under a profile](#access-tokens-are-checked-under-a-profile) | Every resource server that calls `resource.verify` or `resource.verifier` |
+
+## Access tokens are checked under a profile
+
+**What changed.** A `Validator` checks every token under one access-token profile: the `typ` values it accepts, the claim that names the client, and the claim that holds the token id. The default, `resource.rfc9068()`, follows RFC 9068 exactly. `allow_any_token_type` is removed.
+
+- An RFC 9068 token must carry `client_id` and `jti`. A token without them, or with `azp` in place of `client_id`, is refused as `MissingClaim`.
+- `resource.client_id` returns a `String`, not an `Option(String)`.
+- `resource.jwt_id` is renamed `resource.token_id`. It returns what the profile promises: a `String` under `rfc9068()` and `okta()`, an `Option(String)` under `auth0()`, `entra_id_v1()` and `entra_id_v2()`.
+- `Validator` and `AccessClaims` take that token-id type as a parameter: `Validator(String)` for the default.
+- `TokenTypeInvalid` now means the `typ` is not one the profile accepts.
+
+**Why.** `allow_any_token_type` switched the type check off, so an ID token from the same issuer passed wherever its claims fit, and the default path accepted tokens RFC 9068 refuses (ADR 0027).
+
+**What to do.**
+
+1. Replace `allow_any_token_type` with your issuer's profile:
+
+   ```gleam
+   // 0.4
+   resource.new(client, audience:) |> resource.allow_any_token_type
+   // 0.5
+   resource.new(client, audience:) |> resource.with_profile(resource.entra_id_v2())
+   ```
+
+   The profiles are `auth0()` (Auth0's default token profile; an API set to the RFC 9068 profile uses the default), `okta()` (custom authorization servers), `entra_id_v1()` and `entra_id_v2()`. For another issuer, build one from its token documentation with `resource.custom(accept:, or:, client_id:, token_id:)`; it accepts at least one `typ`.
+
+2. Add the type parameter to annotations: `resource.Validator` becomes `resource.Validator(String)` (or `Validator(Option(String))`), and `resource.AccessClaims` becomes `resource.AccessClaims(String)`. A function that works under any profile takes `Validator(id)`.
+
+3. Read `client_id` as a `String`, and `jwt_id` as `token_id`. A `Principal` that keeps an optional client id for introspection wraps it: `Some(resource.client_id(claims))`.
+
+4. If your issuer's RFC 9068 tokens lack `client_id` or `jti`, they are not RFC 9068 tokens: choose or build the profile they follow.
+
+The testing provider can mint each shape: `testing.with_client_claim`, `testing.with_token_id_claim` and `testing.with_token_type` on an access-token spec, and `testing.issue_id_token` for the refusal of an ID token.
+
 # Migrating from Hellhound 0.3 to 0.4
 
 Hellhound 0.4.0 is a breaking release. Change the dependency to `hellhound >= 0.4.0 and < 0.5.0` in `gleam.toml`, then work through the sections below in order. The first ones affect every application that signs users in.

@@ -2,6 +2,8 @@
 
 <a id="adr-0009"></a>
 
+> **Superseded in part by [ADR 0029](0029-a-replaced-default-keeps-no-predecessor-release.md):** a replaced default no longer keeps its predecessor for a release. The rest of the replaceability clause stands.
+
 - **Decision:** preserve the full source design's capability scope while separating supported operations, retained later intent, optional profiles, explicit gaps and exclusions. A small public facade does not cancel unbuilt requirements.
 - **Supported additions:** implementation decisions now include durable sealed custody, local JWT resource role, RFC7009 revocation on logout, independent service/resource constructors, JSON/JWT userinfo, public local test provider and compiled caller-owned recipes.
 - **Retained later intent:** PAR, JAR, DPoP, JWT-bearer grant and dynamic registration require independent typed slices and external evidence. JARM and FAPI2 security/message signing remain optional later scope.

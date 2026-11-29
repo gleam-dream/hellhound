@@ -1147,6 +1147,9 @@ pub opaque type TokenSpec {
     ttl: Int,
     issuer: Option(String),
     token_type: Option(String),
+    client_claim: Option(String),
+    token_id_claim: Option(String),
+    scope_claim: String,
     forgery: Option(Forgery),
   )
 }
@@ -1161,7 +1164,9 @@ pub type Forgery {
   UnknownKey
 }
 
-/// Defaults: audience the client id, no scopes, five minutes, `typ` `at+jwt`.
+/// Defaults: audience the client id, no scopes, five minutes, `typ`
+/// `at+jwt`, the client id in `client_id` and a token id in `jti`: the
+/// RFC 9068 shape.
 pub fn access_token(subject: String) -> TokenSpec {
   TokenSpec(
     subject:,
@@ -1170,6 +1175,9 @@ pub fn access_token(subject: String) -> TokenSpec {
     ttl: 300,
     issuer: None,
     token_type: Some("at+jwt"),
+    client_claim: Some("client_id"),
+    token_id_claim: Some("jti"),
+    scope_claim: "scope",
     forgery: None,
   )
 }
@@ -1200,6 +1208,28 @@ pub fn with_token_type(
   TokenSpec(..spec, token_type:)
 }
 
+/// The claim that carries the client id, such as `azp` (Auth0, Entra ID
+/// v2.0), `appid` (Entra ID v1.0) or `cid` (Okta); `None` omits the client
+/// id.
+pub fn with_client_claim(spec: TokenSpec, claim: Option(String)) -> TokenSpec {
+  TokenSpec(..spec, client_claim: claim)
+}
+
+/// The claim that carries a unique token id, such as `uti` (Entra ID);
+/// `None` omits it.
+pub fn with_token_id_claim(
+  spec: TokenSpec,
+  claim: Option(String),
+) -> TokenSpec {
+  TokenSpec(..spec, token_id_claim: claim)
+}
+
+/// The claim that carries the scopes as one space-separated string, such as
+/// `scp` (Entra ID); `scope` by default.
+pub fn with_scope_claim(spec: TokenSpec, claim: String) -> TokenSpec {
+  TokenSpec(..spec, scope_claim: claim)
+}
+
 pub fn forged(spec: TokenSpec, forgery: Forgery) -> TokenSpec {
   TokenSpec(..spec, forgery: Some(forgery))
 }
@@ -1225,7 +1255,18 @@ pub fn issue_access_token(provider: Provider, spec: TokenSpec) -> String {
         expires_at: iat + spec.ttl,
         jwt_id: secure.random_token(12),
       )
-    let token = mint(s, claims, spec.token_type, spec.forgery)
+    let token =
+      mint(
+        s,
+        claims,
+        Shape(
+          token_type: spec.token_type,
+          client_claim: spec.client_claim,
+          token_id_claim: spec.token_id_claim,
+          scope_claim: spec.scope_claim,
+        ),
+        spec.forgery,
+      )
     #(
       State(
         ..s,
@@ -1237,6 +1278,35 @@ pub fn issue_access_token(provider: Provider, spec: TokenSpec) -> String {
       ),
       token,
     )
+  })
+}
+
+/// An ID token for `subject`, as the provider issues one at login but
+/// without a nonce, under the header `typ` given (`None` omits it): for
+/// testing that a resource server refuses an ID token from its own issuer.
+/// Its audience is the client id. The provider records no grant for it.
+pub fn issue_id_token(
+  provider: Provider,
+  subject: String,
+  token_type token_type: Option(String),
+) -> String {
+  transact(provider.state, fn(s) {
+    let iat = now(s)
+    let assert [SigningKey(kid:, key:), ..] = s.keys
+    let payload =
+      [
+        #("iss", json.string(s.issuer)),
+        #("sub", json.string(subject)),
+        #("aud", json.string(s.options.client_id)),
+        #("iat", json.int(iat)),
+        #("exp", json.int(iat + 600)),
+        #("auth_time", json.int(iat)),
+      ]
+      |> list.append(email_fields(s.options, subject, Some(True)))
+      |> list.append(extra_fields(s.options, subject))
+      |> json.object
+      |> json.to_string
+    #(s, sign_es256(key, kid, token_type, payload))
   })
 }
 
@@ -1890,7 +1960,7 @@ fn issue(
       expires_at: iat + state.options.access_token_ttl,
       jwt_id: secure.random_token(12),
     )
-  let token = mint(state, claims, Some("at+jwt"), None)
+  let token = mint(state, claims, rfc9068_shape, None)
   #(
     State(
       ..state,
@@ -1974,27 +2044,55 @@ fn extra_fields(
   |> dict.to_list
 }
 
-fn access_claims_json(claims: AccessClaims) -> List(#(String, json.Json)) {
+/// The header `typ` and the claim names a minted access token uses.
+type Shape {
+  Shape(
+    token_type: Option(String),
+    client_claim: Option(String),
+    token_id_claim: Option(String),
+    scope_claim: String,
+  )
+}
+
+const rfc9068_shape =
+  Shape(
+    token_type: Some("at+jwt"),
+    client_claim: Some("client_id"),
+    token_id_claim: Some("jti"),
+    scope_claim: "scope",
+  )
+
+fn access_claims_json(
+  claims: AccessClaims,
+  shape: Shape,
+) -> List(#(String, json.Json)) {
+  let named = fn(name, value) {
+    case name {
+      Some(name) -> [#(name, json.string(value))]
+      None -> []
+    }
+  }
   [
     #("iss", json.string(claims.issuer)),
     #("sub", json.string(claims.subject)),
-    #("client_id", json.string(claims.client_id)),
     #("aud", json.array(claims.audiences, json.string)),
-    #("scope", json.string(string.join(claims.scopes, " "))),
+    #(shape.scope_claim, json.string(string.join(claims.scopes, " "))),
     #("iat", json.int(claims.issued_at)),
     #("exp", json.int(claims.expires_at)),
-    #("jti", json.string(claims.jwt_id)),
   ]
+  |> list.append(named(shape.client_claim, claims.client_id))
+  |> list.append(named(shape.token_id_claim, claims.jwt_id))
 }
 
 fn mint(
   state: State,
   claims: AccessClaims,
-  token_type: Option(String),
+  shape: Shape,
   forgery: Option(Forgery),
 ) -> String {
+  let token_type = shape.token_type
   let assert [SigningKey(kid:, key:), ..] = state.keys
-  let payload = json.to_string(json.object(access_claims_json(claims)))
+  let payload = json.to_string(json.object(access_claims_json(claims, shape)))
   let header = fn(alg, kid) {
     [#("alg", json.string(alg))]
     |> list.append(case kid {
@@ -2114,7 +2212,7 @@ fn introspection_endpoint(
         json.object([
           #("active", json.bool(True)),
           #("token_type", json.string("Bearer")),
-          ..access_claims_json(claims)
+          ..access_claims_json(claims, rfc9068_shape)
         ]),
       )
   }

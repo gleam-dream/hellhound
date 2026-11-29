@@ -10,7 +10,7 @@ pub type Principal {
 
 /// Local RFC 9068 validation: no provider request per token. A token for
 /// another resource gets Relay's "issued for another resource" challenge.
-pub fn jwt_verifier(validator: resource.Validator) -> Verifier(Principal) {
+pub fn jwt_verifier(validator: resource.Validator(id)) -> Verifier(Principal) {
   let verify =
     resource.verifier(
       validator,
@@ -30,10 +30,14 @@ fn refuse(kind: resource.ErrorKind) -> authorization.VerificationError {
   }
 }
 
-fn attest(claims: resource.AccessClaims) -> Attestation(Principal) {
+fn attest(claims: resource.AccessClaims(id)) -> Attestation(Principal) {
   let scopes = resource.scopes(claims)
   authorization.attestation(
-    Principal(resource.subject(claims), resource.client_id(claims), scopes),
+    Principal(
+      resource.subject(claims),
+      Some(resource.client_id(claims)),
+      scopes,
+    ),
     resource.audiences(claims),
     scopes,
   )

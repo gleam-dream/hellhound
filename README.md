@@ -27,7 +27,8 @@ Hellhound-owned code. Hellhound is not certified.
 - Opaque user sessions, near-expiry refresh and shared concurrent refreshes.
 - Logout with separate local-custody, revocation and provider-redirect outcomes.
 - Confidential service clients for client credentials, userinfo and introspection.
-- Local RFC 9068 JWT access-token validation with audience and scope policy.
+- Local JWT access-token validation under RFC 9068 or a named issuer profile
+  (Auth0, Okta, Microsoft Entra ID), with audience and scope policy.
 - Standalone signed JWT assertions and configurable HTTPS credential exchange.
 - Supervised discovery and signing-key caches with restart-stable client handles.
 - Optional sealed durable custody through a conditional-record store, including
@@ -202,8 +203,8 @@ The application stores the session reference in its protected browser session.
 ### How a pending login is kept
 
 The server stores nothing between `begin_login` and the callback. The pending
-login (state, nonce, PKCE verifier, redirect URI, issuer, client id and expiry)
-is sealed with AES-256-GCM into a cookie that `login_response` sets:
+login (state, nonce, PKCE verifier, redirect URI, requested scopes, `max_age`,
+issuer, client id and expiry) is sealed with AES-256-GCM into a cookie that `login_response` sets:
 
 - The cookie name is `__Host-hellhound_login_` plus a digest of the state, so
   logins started in several tabs keep separate cookies and each completes.
@@ -387,7 +388,13 @@ Any process that holds the client can call it.
 ## Resource servers
 
 Use the separate resource-server role to check JWT access tokens against cached
-issuer keys. This example maps verification outcomes to HTTP status codes:
+issuer keys. A validator accepts RFC 9068 tokens by default: `typ` `at+jwt`
+and the required `client_id` and `jti`. An issuer that issues another shape is
+named by its profile (`resource.auth0()`, `okta()`, `entra_id_v1()`,
+`entra_id_v2()`, or `custom` with at least one accepted `typ`). The profile
+fixes what `resource.token_id` returns: a `String` where the token id is
+required, an `Option` where the issuer does not promise one. This example maps
+verification outcomes to HTTP status codes:
 
 <!-- prettier-ignore-start -->
 
@@ -395,15 +402,27 @@ issuer keys. This example maps verification outcomes to HTTP status codes:
 ```gleam
 pub fn start(
   issuer: String,
-) -> Result(#(hellhound.Client, resource.Validator), hellhound.StartError) {
+) -> Result(
+  #(hellhound.Client, resource.Validator(String)),
+  hellhound.StartError,
+) {
   let assert Ok(client) = hellhound.new(config.resource_server(issuer:))
   use Nil <- result.map(hellhound.start(client))
   #(client, resource.new(client, audience: "https://api.example.com"))
 }
 
+/// Microsoft Entra ID v2.0 types its access tokens `JWT`, names the client in
+/// `azp` and does not promise a token id, so `token_id` is an `Option`.
+pub fn entra_validator(
+  client: hellhound.Client,
+) -> resource.Validator(Option(String)) {
+  resource.new(client, audience: "https://api.example.com")
+  |> resource.with_profile(resource.entra_id_v2())
+}
+
 /// The HTTP status a failed token earns: 401, 403 or 503. A token issued for
 /// another resource is answered as a rejected one here.
-pub fn status(validator: resource.Validator, bearer: String) -> Int {
+pub fn status(validator: resource.Validator(id), bearer: String) -> Int {
   case resource.verify(validator, bearer) {
     Ok(_claims) -> 200
     Error(error) ->

@@ -2,6 +2,8 @@
 
 <a id="adr-0004"></a>
 
+> **Superseded in part by [ADR 0026](0026-pending-logins-live-in-sealed-browser-cookies.md):** pending logins now live in sealed browser cookies, and the store holds custody records only. The "pending login" half of the decision below, the alternative that rejects stateless encrypted cookies, and the 100,000 pending-login capacity no longer apply.
+
 - **Decision:** one three-operation Store serves pending login and custody records. Hellhound owns protocol transitions; adapters supply atomic insert-if-absent, replace-at-version and expiry deletion. Every durable record is sealed and bound to kind, key and version.
 - **History:** D19–D21 were recorded on 2026-10-03 in `5a7da27`. D4's in-memory-only ownership was superseded by the public CAS port. Runtime `logins.gleam`, `custody.gleam`, `sealed.gleam` and `port.gleam` now establish the current implementation.
 - **Alternatives:** exposing six OAuth-specific adapter operations would transfer state-machine correctness to every application. Trusted plaintext stores would make database readers token holders and writers identity constructors. Stateless encrypted cookies do not provide shared replay authority.
