@@ -48,4 +48,4 @@ hellhound = { path = ".." }
 http_gun = { version = ">= 0.4.0 and < 0.5.0" }
 json_blueprint = { version = ">= 3.0.0 and < 4.0.0" }
 relay = { version = ">= 0.3.0 and < 0.4.0" }
-sinal = { version = ">= 0.2.0 and < 0.3.0" }
+sinal = { version = ">= 0.2.0 and < 0.4.0" }
