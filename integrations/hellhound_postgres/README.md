@@ -14,18 +14,28 @@ Add Hellhound and Pog from Hex and the PostgreSQL adapter from its Git subdirect
 
 ```toml
 [dependencies]
-hellhound = ">= 0.4.0 and < 0.5.0"
+hellhound = ">= 0.5.0 and < 0.6.0"
 pog = ">= 4.1.0 and < 4.2.0"
-hellhound_postgres = { git = "https://github.com/gleam-dream/hellhound.git", ref = "hellhound_postgres-v0.2.1", path = "integrations/hellhound_postgres" }
+hellhound_postgres = { git = "https://github.com/gleam-dream/hellhound.git", ref = "hellhound_postgres-v0.2.2", path = "integrations/hellhound_postgres" }
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
 
+Release 0.2.2 accepts `hellhound >= 0.4.0 and < 0.6.0` and
+`sinal >= 0.2.0 and < 0.4.0`, so an application still on Hellhound 0.4 can use it
+with `hellhound = ">= 0.4.0 and < 0.5.0"`. Release 0.2.1 requires Hellhound below
+0.5.0 and Sinal below 0.3.0: move to `hellhound_postgres-v0.2.2` before or
+together with Hellhound 0.5 or Sinal 0.3. The adapter's API, schema and record
+format are the same in both releases.
+
 ### Upgrading from 0.2.0 to Hellhound 0.4
 
-Release 0.2.0 requires Hellhound 0.3, and release 0.2.1 requires Hellhound 0.4.
-Change the `hellhound` and `hellhound_postgres` lines together, to the values in
-the block above.
+Release 0.2.0 requires Hellhound 0.3; releases 0.2.1 and 0.2.2 accept Hellhound
+0.4. Change the `hellhound` and `hellhound_postgres` lines together: the
+adapter to the value in the block above, and `hellhound` to
+`">= 0.4.0 and < 0.5.0"` or, with the
+[0.5 migration](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md),
+to the value in the block above.
 
 Then delete every call to `config.with_transaction_store`: Hellhound 0.4 keeps
 pending logins in sealed browser cookies and writes none to a store. Keep
