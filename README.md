@@ -1,12 +1,12 @@
 # Hellhound
 
-> **Hellhound 0.4.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md) before you upgrade from 0.3.
+> **Hellhound 0.5.0 is a breaking release for resource servers.** Read the [migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md) before you upgrade from 0.4.
 >
-> - Pending logins live in sealed per-login browser cookies; the server keeps no login state.
-> - `begin_login` loses its request argument, and the callback response must pass through `callback_response`.
-> - `config.with_transaction_store` and `config.with_max_pending_logins` are removed; share `config.with_sealing_key` across nodes instead.
-> - Login errors for the removed store are gone; callbacks are refused as `LoginCookieMissing`, `LoginCookieInvalid` or `ForeignLogin`.
-> - Depend on `sinal >= 0.2.0 and < 0.3.0` and `http_gun >= 0.4.0 and < 0.5.0`.
+> - Depend on `hellhound = ">= 0.5.0 and < 0.6.0"`. Applications that do not use `hellhound/resource` change nothing else.
+> - Access tokens are checked under a profile: RFC 9068 by default, or `resource.with_profile` with `auth0()`, `okta()`, `entra_id_v1()`, `entra_id_v2()` or `custom`. `allow_any_token_type` is removed.
+> - `resource.Validator` and `resource.AccessClaims` take the token-id type as a parameter, such as `Validator(String)`.
+> - `resource.client_id` returns a `String`, and `resource.jwt_id` is replaced by `resource.token_id`, typed by the profile.
+> - `sinal >= 0.2.0 and < 0.4.0` is accepted; `hellhound_postgres` 0.2.2 is the adapter release for 0.5.
 
 [![CI](https://github.com/gleam-dream/hellhound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/hellhound/actions/workflows/ci.yml)
 [![hellhound on Hex](https://img.shields.io/hexpm/v/hellhound?label=Hex%3A%20hellhound)](https://hex.pm/packages/hellhound)
@@ -54,6 +54,16 @@ Commit `gleam.toml` and `manifest.toml` to retain the resolved versions. The
 integration used below.
 The optional [PostgreSQL adapter](https://github.com/gleam-dream/hellhound/blob/main/integrations/hellhound_postgres/README.md)
 installs from a Git subdirectory.
+
+### Upgrading to 0.5.0
+
+Version 0.5.0 checks every access token under a profile that names the issuer's
+`typ`, client claim and token-id claim, so an ID token can no longer pass where
+the type check was switched off. It breaks the `hellhound/resource` API only:
+`allow_any_token_type` and `jwt_id` are removed, `client_id` returns a `String`,
+and `Validator` and `AccessClaims` take a type parameter. The
+[migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md)
+has before and after code for each change.
 
 ### Upgrading to 0.4.0
 
