@@ -1,5 +1,5 @@
 name = "hellhound"
-version = "0.4.0"
+version = "0.5.0"
 target = "erlang"
 gleam = ">= 1.18.0"
 licences = ["Apache-2.0"]
@@ -26,7 +26,7 @@ gleam_time = ">= 1.11.0 and < 2.0.0"
 # on (the design's dependency-provenance section); a newer resolved version must pass the suites.
 gose = ">= 2.2.0 and < 3.0.0"
 kryptos = ">= 1.5.0 and < 2.0.0"
-sinal = ">= 0.2.0 and < 0.3.0"
+sinal = ">= 0.2.0 and < 0.4.0"
 http_gun = ">= 0.4.0 and < 0.5.0"
 gleam_http = ">= 4.4.0 and < 5.0.0"
 # File work and the exclusive lock of the test provider's kept trust anchor.

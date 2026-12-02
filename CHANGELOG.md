@@ -3,21 +3,39 @@
 Notable changes to Hellhound. Versions follow semantic versioning; before 1.0 a
 minor version may break compatibility.
 
-## Unreleased
+## 0.5.0
+
+Access tokens are checked under a named profile instead of an optional type
+check. This release breaks the `hellhound/resource` API; the
+[migration guide](docs/MIGRATION.md) has before and after code for each change.
+Applications that do not validate access tokens change only the dependency.
 
 ### Changed
 
 - **Access tokens are checked under a profile.** `resource.with_profile`
   chooses one of `rfc9068()` (the default), `auth0()`, `okta()`,
   `entra_id_v1()`, `entra_id_v2()` or a `custom` profile, each with its
-  accepted `typ` values and its client and token-id claims.
-  `allow_any_token_type` is removed. Under RFC 9068, `client_id` and `jti` are
-  required and `azp` no longer stands in for `client_id`. `resource.client_id`
-  returns a `String`; `resource.jwt_id` is now `resource.token_id`, typed by
-  the profile. See the [migration guide](docs/MIGRATION.md).
+  accepted `typ` values and its client and token-id claims. Under RFC 9068,
+  `client_id` and `jti` are required and `azp` no longer stands in for
+  `client_id`.
+- **`Validator` and `AccessClaims` take a type parameter**, the type of the
+  token id the profile promises: `Validator(String)` and
+  `AccessClaims(String)` under `rfc9068()` and `okta()`,
+  `Validator(Option(String))` under `auth0()`, `entra_id_v1()` and
+  `entra_id_v2()`. `resource.new` returns `Validator(String)`.
+- `resource.client_id` returns a `String`, not an `Option(String)`: every
+  profile requires its client claim.
+- `TokenTypeInvalid` means the `typ` is not one the profile accepts, and
+  `MissingClaim` also names a missing client or token-id claim.
+- Depends on `sinal >= 0.2.0 and < 0.4.0`. Sinal 0.3 breaks only native
+  Erlang `:telemetry` callers; Hellhound's telemetry API is unchanged.
 
 ### Added
 
+- `hellhound/resource`: `Profile`, `with_profile` and the profiles above;
+  `TokenType` (`Typed`, `Untyped`) for the `typ` values a `custom` profile
+  accepts; `TokenId` with `required_token_id` and `optional_token_id`; and
+  `token_id`, which returns the token id as the profile types it.
 - `hellhound/testing`: `with_client_claim`, `with_token_id_claim`,
   `with_scope_claim` and `issue_id_token`, to mint each provider's token shape
   and an ID token.
@@ -30,6 +48,12 @@ minor version may break compatibility.
   `TokenSpec`, `with_claims` adds claims to one minted token and
   `with_client_id` names the client it is issued to, for a resource server
   that serves several OAuth clients.
+
+### Removed
+
+- `resource.allow_any_token_type`: name the issuer's profile with
+  `with_profile` instead.
+- `resource.jwt_id`: read `resource.token_id`.
 
 ### Fixed
 

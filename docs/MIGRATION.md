@@ -1,10 +1,12 @@
 # Migrating from Hellhound 0.4 to 0.5
 
-Hellhound 0.5.0 breaks the resource-server API. Applications that do not use `hellhound/resource` change only the dependency, to `hellhound >= 0.5.0 and < 0.6.0`.
+Hellhound 0.5.0 breaks the resource-server API. Change the dependency to `hellhound >= 0.5.0 and < 0.6.0` in `gleam.toml`. Applications that do not use `hellhound/resource` change nothing else.
 
 | Change                                                                                  | Who must act                                                              |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | [Access tokens are checked under a profile](#access-tokens-are-checked-under-a-profile) | Every resource server that calls `resource.verify` or `resource.verifier` |
+| [Sinal 0.3 is accepted](#sinal-03-is-accepted)                                          | Applications that state their own Sinal requirement                       |
+| [PostgreSQL adapter 0.2.2](#postgresql-adapter-022)                                     | Applications that use `hellhound_postgres`                                |
 
 ## Access tokens are checked under a profile
 
@@ -31,13 +33,67 @@ Hellhound 0.5.0 breaks the resource-server API. Applications that do not use `he
 
    The profiles are `auth0()` (Auth0's default token profile; an API set to the RFC 9068 profile uses the default), `okta()` (custom authorization servers), `entra_id_v1()` and `entra_id_v2()`. For another issuer, build one from its token documentation with `resource.custom(accept:, or:, client_id:, token_id:)`; it accepts at least one `typ`.
 
-2. Add the type parameter to annotations: `resource.Validator` becomes `resource.Validator(String)` (or `Validator(Option(String))`), and `resource.AccessClaims` becomes `resource.AccessClaims(String)`. A function that works under any profile takes `Validator(id)`.
+2. Add the type parameter to annotations. It is the type `token_id` returns under the validator's profile:
 
-3. Read `client_id` as a `String`, and `jwt_id` as `token_id`. A `Principal` that keeps an optional client id for introspection wraps it: `Some(resource.client_id(claims))`.
+   ```gleam
+   // 0.4
+   fn authorize(validator: resource.Validator, bearer: String) -> Result(resource.AccessClaims, resource.TokenError) {
+     resource.verify(validator, bearer)
+   }
+   // 0.5, under rfc9068() or okta()
+   fn authorize(validator: resource.Validator(String), bearer: String) -> Result(resource.AccessClaims(String), resource.TokenError) {
+     resource.verify(validator, bearer)
+   }
+   // 0.5, under auth0(), entra_id_v1() or entra_id_v2()
+   fn authorize(validator: resource.Validator(Option(String)), bearer: String) -> Result(resource.AccessClaims(Option(String)), resource.TokenError) {
+     resource.verify(validator, bearer)
+   }
+   ```
 
-4. If your issuer's RFC 9068 tokens lack `client_id` or `jti`, they are not RFC 9068 tokens: choose or build the profile they follow.
+   A function that works under any profile takes `Validator(id)` and returns `AccessClaims(id)`.
+
+3. Read `client_id` as a `String`. Every profile requires its client claim, so the `None` branch is gone:
+
+   ```gleam
+   // 0.4
+   case resource.client_id(claims) {
+     Some(client) -> allowed(client)
+     None -> False
+   }
+   // 0.5
+   allowed(resource.client_id(claims))
+   ```
+
+   A `Principal` that keeps an optional client id for introspection wraps it: `Some(resource.client_id(claims))`.
+
+4. Replace `jwt_id` with `token_id`. Its type follows the profile:
+
+   ```gleam
+   // 0.4: always an Option
+   let id: Option(String) = resource.jwt_id(claims)
+   // 0.5, under rfc9068() or okta(): the token id is required
+   let id: String = resource.token_id(claims)
+   // 0.5, under auth0(), entra_id_v1() or entra_id_v2(): the issuer does not promise one
+   let id: Option(String) = resource.token_id(claims)
+   ```
+
+   The id is read from `jti` under `rfc9068()`, `okta()` and `auth0()`, and from `uti` under the Entra ID profiles.
+
+5. If your issuer's RFC 9068 tokens lack `client_id` or `jti`, they are not RFC 9068 tokens: choose or build the profile they follow.
+
+**Also visible.** A space-separated `scp` claim, as Entra ID issues it, now yields its scopes. In 0.4 only a `scp` list was read, so such a token had no scopes and failed `with_required_scopes` as `InsufficientScope`.
 
 The testing provider can mint each shape: `testing.with_client_claim`, `testing.with_token_id_claim` and `testing.with_token_type` on an access-token spec, and `testing.issue_id_token` for the refusal of an ID token.
+
+## Sinal 0.3 is accepted
+
+Hellhound 0.5 depends on `sinal >= 0.2.0 and < 0.4.0`; 0.4 required `sinal` below 0.3.0. An application that states its own Sinal requirement may keep 0.2 or move to 0.3. Sinal 0.3 breaks only native Erlang `:telemetry` callers; Hellhound's telemetry API is unchanged.
+
+## PostgreSQL adapter 0.2.2
+
+`hellhound_postgres` 0.2.2 (Git tag `hellhound_postgres-v0.2.2`) accepts `hellhound >= 0.4.0 and < 0.6.0` and `sinal >= 0.2.0 and < 0.4.0`. Release 0.2.1 requires Hellhound below 0.5.0 and Sinal below 0.3.0, so it cannot be resolved with Hellhound 0.5.
+
+- Move to `ref = "hellhound_postgres-v0.2.2"` before or together with `hellhound >= 0.5.0 and < 0.6.0`. The adapter's API, schema and record format are unchanged.
 
 # Migrating from Hellhound 0.3 to 0.4
 
