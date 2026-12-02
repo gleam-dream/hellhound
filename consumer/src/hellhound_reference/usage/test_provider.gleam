@@ -6,9 +6,11 @@
 //// test hook in the application. Unit tests that hold a `LoginRedirect` call
 //// `testing.authorize` and skip HTTP. The provider also mints and revokes
 //// tokens, skews its clock, rotates its key and counts requests. Per subject,
-//// it scripts granted scopes, email claims and extra ID-token claims such as
-//// a namespaced roles claim, so a test signs in as production does. Refresh
-//// answers are scripted too (`usage/authorization` uses them).
+//// it scripts granted scopes, email claims, extra ID-token claims such as
+//// a namespaced roles claim and access-token claims such as a permission,
+//// so a test signs in as production does. Minted access tokens can name
+//// another client. Refresh answers are scripted too
+//// (`usage/authorization` uses them).
 
 import gleam/dynamic/decode
 import gleam/int
@@ -47,6 +49,8 @@ pub fn sign_in_then_refuse() -> Nil {
 /// Email claims are provider assertions: each is independently optional.
 /// Extra claims carry what a real provider adds, such as roles in a namespaced
 /// claim or `name`; `extra_claim` refuses protocol claims such as `iss`.
+/// Access claims are their own type, since access tokens reserve other
+/// names: `access_claim` refuses `client_id` and `scope`.
 pub fn run() -> Nil {
   sign_in_then_refuse()
   let assert Ok(roles) =
@@ -57,6 +61,13 @@ pub fn run() -> Nil {
   let assert Ok(name) = testing.extra_claim("name", json.string("Ada"))
   let assert Error(testing.ReservedClaim("iss")) =
     testing.extra_claim("iss", json.string("https://elsewhere.test"))
+  let assert Ok(permission) =
+    testing.access_claim(
+      "https://example.test/permission",
+      json.string("refund:approve"),
+    )
+  let assert Error(testing.ReservedClaim("client_id")) =
+    testing.access_claim("client_id", json.string("someone-else"))
   let assert Ok(provider) =
     testing.start_provider(
       testing.provider_options()
@@ -66,7 +77,8 @@ pub fn run() -> Nil {
         "ada",
         testing.EmailClaims(Some("ada@example.test"), Some(False)),
       )
-      |> testing.with_extra_claims("ada", [roles, name]),
+      |> testing.with_extra_claims("ada", [roles, name])
+      |> testing.with_access_token_claims("ada", [permission]),
     )
   let assert Ok(client) =
     hellhound.new(testing.config(provider, "https://app.test/callback"))
@@ -96,10 +108,20 @@ pub fn run() -> Nil {
   assert testing.requests(provider).authorizations >= 2
   let minted = testing.issue_access_token(provider, testing.access_token("ada"))
   assert minted != ""
+  // A minted token can name another OAuth client and carry its own claims.
+  let other_client =
+    testing.issue_access_token(
+      provider,
+      testing.access_token("ada")
+        |> testing.with_client_id("second-client")
+        |> testing.with_claims([permission]),
+    )
+  assert other_client != minted
   // Email claims can be changed for later evidence without touching a held
   // identity.
   testing.set_email_claims(provider, "ada", testing.EmailClaims(None, None))
   testing.set_extra_claims(provider, "ada", [])
+  testing.set_access_token_claims(provider, "ada", [])
   assert hellhound.subject(hellhound.session_identity(ada)) == "ada"
   hellhound.stop(client)
   testing.stop_provider(provider)
