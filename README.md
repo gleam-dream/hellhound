@@ -2,7 +2,7 @@
 
 > **Hellhound 0.5.0 is a breaking release for resource servers.** Read the [migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md) before you upgrade from 0.4.
 >
-> - Depend on `hellhound = ">= 0.5.0 and < 0.6.0"`. Applications that do not use `hellhound/resource` change nothing else.
+> - Depend on `hellhound = ">= 0.5.0 and < 0.6.0"`. Applications that do not use `hellhound/resource` change no code; those that install `hellhound_postgres` also move its ref to `hellhound_postgres-v0.2.2`, because 0.2.1 requires Hellhound below 0.5.
 > - Access tokens are checked under a profile: RFC 9068 by default, or `resource.with_profile` with `auth0()`, `okta()`, `entra_id_v1()`, `entra_id_v2()` or `custom`. `allow_any_token_type` is removed.
 > - `resource.Validator` and `resource.AccessClaims` take the token-id type as a parameter, such as `Validator(String)`.
 > - `resource.client_id` returns a `String`, and `resource.jwt_id` is replaced by `resource.token_id`, typed by the profile.
@@ -58,8 +58,11 @@ installs from a Git subdirectory.
 ### Upgrading to 0.5.0
 
 Version 0.5.0 checks every access token under a profile that names the issuer's
-`typ`, client claim and token-id claim, so an ID token can no longer pass where
-the type check was switched off. It breaks the `hellhound/resource` API only:
+`typ`, client claim and token-id claim, so an ID token no longer passes merely
+because the type check was switched off. Where an issuer types its ID tokens as
+it types its access tokens, the required client claim is what keeps an ID token
+out, so a `custom` profile must name a client claim the issuer's ID tokens do
+not carry. It breaks the `hellhound/resource` API only:
 `allow_any_token_type` and `jwt_id` are removed, `client_id` returns a `String`,
 and `Validator` and `AccessClaims` take a type parameter. The
 [migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md)
