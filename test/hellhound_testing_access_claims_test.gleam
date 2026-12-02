@@ -192,6 +192,36 @@ pub fn a_claim_the_shape_computes_keeps_its_value_test() -> Nil {
   string_claim(claims, "permissions") |> should_be(Ok("read"))
 }
 
+pub fn introspection_does_not_answer_a_claim_the_shape_replaced_test() -> Nil {
+  let assert Ok(provider) = testing.start_provider(testing.provider_options())
+  use <- exception.defer(fn() { testing.stop_provider(provider) })
+  let assert Ok(service) = hellhound.new(testing.service_config(provider))
+  use <- exception.defer(fn() { hellhound.stop(service) })
+  let assert Ok(Nil) = hellhound.start(service)
+  let token =
+    testing.issue_access_token(
+      provider,
+      testing.access_token("ada")
+        |> testing.with_scopes(["read"])
+        |> testing.with_scope_claim("permissions")
+        |> testing.with_claims([
+          access("permissions", json.string("forged")),
+          access(permission, json.string("crm:write")),
+        ]),
+    )
+  let assert Ok(hellhound.ActiveToken(info)) =
+    hellhound.introspect(service, token)
+  let answered = fn(name) {
+    hellhound.decode_token_claims(info, decode.at([name], decode.string))
+    |> nil_error
+  }
+  // The signed token carries the scope under `permissions`; the scripted
+  // value it replaced is in neither the token nor the introspection answer.
+  answered("permissions") |> should_fail
+  answered("scope") |> should_be(Ok("read"))
+  answered(permission) |> should_be(Ok("crm:write"))
+}
+
 pub fn reserved_access_claims_are_refused_test() -> Nil {
   [
     "iss", "sub", "aud", "exp", "iat", "nbf", "jti", "client_id", "scope", "scp",

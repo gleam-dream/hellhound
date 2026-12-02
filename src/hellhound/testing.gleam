@@ -1363,7 +1363,8 @@ pub fn with_client_id(spec: TokenSpec, client_id: String) -> TokenSpec {
 /// subject; a claim here replaces a scripted claim of the same name, and a
 /// later claim of the same name replaces an earlier one. A claim named by
 /// the token's shape (`with_client_claim`, `with_token_id_claim`,
-/// `with_scope_claim`) keeps its computed value.
+/// `with_scope_claim`) keeps its computed value: the access claim of that
+/// name is dropped from the token and from its introspection answer.
 pub fn with_claims(spec: TokenSpec, claims: List(AccessClaim)) -> TokenSpec {
   TokenSpec(..spec, claims:)
 }
@@ -1382,6 +1383,13 @@ pub fn issue_access_token(provider: Provider, spec: TokenSpec) -> String {
       audiences -> audiences
     }
     let iat = now(s)
+    let shape =
+      Shape(
+        token_type: spec.token_type,
+        client_claim: spec.client_claim,
+        token_id_claim: spec.token_id_claim,
+        scope_claim: spec.scope_claim,
+      )
     let claims =
       AccessClaims(
         issuer: option.unwrap(spec.issuer, s.issuer),
@@ -1392,23 +1400,15 @@ pub fn issue_access_token(provider: Provider, spec: TokenSpec) -> String {
         issued_at: iat,
         expires_at: iat + spec.ttl,
         jwt_id: secure.random_token(12),
-        extra: access_fields(list.append(
-          scripted_access_claims(s.options, spec.subject),
-          spec.claims,
-        )),
-      )
-    let token =
-      mint(
-        s,
-        claims,
-        Shape(
-          token_type: spec.token_type,
-          client_claim: spec.client_claim,
-          token_id_claim: spec.token_id_claim,
-          scope_claim: spec.scope_claim,
+        extra: access_fields(
+          list.append(
+            scripted_access_claims(s.options, spec.subject),
+            spec.claims,
+          ),
+          shape,
         ),
-        spec.forgery,
       )
+    let token = mint(s, claims, shape, spec.forgery)
     #(
       State(
         ..s,
@@ -2102,7 +2102,10 @@ fn issue(
       issued_at: iat,
       expires_at: iat + state.options.access_token_ttl,
       jwt_id: secure.random_token(12),
-      extra: access_fields(scripted_access_claims(state.options, subject)),
+      extra: access_fields(
+        scripted_access_claims(state.options, subject),
+        rfc9068_shape,
+      ),
     )
   let token = mint(state, claims, rfc9068_shape, None)
   #(
@@ -2195,14 +2198,24 @@ fn scripted_access_claims(
   dict.get(options.access_claims, subject) |> result.unwrap([])
 }
 
-/// Access claims, one per name, the last of a repeated name winning.
-/// Reserved names cannot occur: `access_claim` refuses them.
-fn access_fields(claims: List(AccessClaim)) -> List(#(String, json.Json)) {
+/// The access claims a token minted in `shape` carries, one per name, the
+/// last of a repeated name winning. A claim the shape computes keeps its
+/// value, so an access claim of that name is dropped here, before the grant
+/// stores it: the signed token and the introspection answer read the same
+/// list. Reserved names cannot occur: `access_claim` refuses them.
+fn access_fields(
+  claims: List(AccessClaim),
+  shape: Shape,
+) -> List(#(String, json.Json)) {
   claims
   |> list.fold(dict.new(), fn(fields, claim) {
     let AccessClaim(name:, value:) = claim
     dict.insert(fields, name, value)
   })
+  |> dict.drop([
+    shape.scope_claim,
+    ..option.values([shape.client_claim, shape.token_id_claim])
+  ])
   |> dict.to_list
 }
 
@@ -2234,7 +2247,7 @@ fn access_claims_json(
       None -> []
     }
   }
-  let computed =
+  [
     [
       #("iss", json.string(claims.issuer)),
       #("sub", json.string(claims.subject)),
@@ -2242,15 +2255,12 @@ fn access_claims_json(
       #(shape.scope_claim, json.string(string.join(claims.scopes, " "))),
       #("iat", json.int(claims.issued_at)),
       #("exp", json.int(claims.expires_at)),
-    ]
-    |> list.append(named(shape.client_claim, claims.client_id))
-    |> list.append(named(shape.token_id_claim, claims.jwt_id))
-  // A claim the shape computes keeps its value over an access claim.
-  let extra =
-    list.filter(claims.extra, fn(field) {
-      !list.any(computed, fn(claim) { claim.0 == field.0 })
-    })
-  list.append(computed, extra)
+    ],
+    named(shape.client_claim, claims.client_id),
+    named(shape.token_id_claim, claims.jwt_id),
+    claims.extra,
+  ]
+  |> list.flatten
 }
 
 fn mint(
