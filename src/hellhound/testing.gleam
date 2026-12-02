@@ -66,6 +66,23 @@
 //// (`hellhound.decode_claims`, `hellhound.name`); nothing outside this
 //// provider changes.
 ////
+//// Access tokens reserve other names, so their claims have their own type:
+//// `with_access_token_claims` and `set_access_token_claims` add
+//// `access_claim` values to one subject's access tokens, at the token
+//// endpoint and from `issue_access_token`, and to their introspection
+//// answer. `access_claim` refuses `client_id`, `scope` and the other claims
+//// the provider computes.
+////
+//// ```gleam
+//// let assert Ok(permission) =
+////   testing.access_claim(
+////     "https://example.test/permission",
+////     json.string("crm:write"),
+////   )
+//// testing.provider_options()
+//// |> testing.with_access_token_claims("ada", [permission])
+//// ```
+////
 //// ## Refresh answers
 ////
 //// By default a refresh rotates the refresh token and returns no ID token.
@@ -129,6 +146,17 @@
 //// userinfo; a local JWT validator (`hellhound/resource`) keeps accepting it
 //// until it expires, as RFC 9068 tokens carry no revocation channel.
 ////
+//// `issue_access_token` mints a token from a `TokenSpec`. `with_client_id`
+//// names the client it is issued to, for a resource server that serves
+//// several OAuth clients; `with_claims` adds access claims to that token.
+////
+//// ```gleam
+//// testing.access_token("ada")
+//// |> testing.with_client_id("mcp-client-b")
+//// |> testing.with_claims([permission])
+//// |> testing.issue_access_token(provider, _)
+//// ```
+////
 //// The provider mints tokens with keys it generated; nothing trusts them
 //// unless a configuration names the provider's issuer and root.
 
@@ -181,6 +209,7 @@ pub opaque type ProviderOptions {
     granted_scopes: Dict(String, List(String)),
     email_claims: Dict(String, EmailClaims),
     extra_claims: Dict(String, List(ExtraClaim)),
+    access_claims: Dict(String, List(AccessClaim)),
     port: Int,
     trust_anchor: Option(String),
   )
@@ -234,6 +263,7 @@ pub fn provider_options() -> ProviderOptions {
     granted_scopes: dict.new(),
     email_claims: dict.new(),
     extra_claims: dict.new(),
+    access_claims: dict.new(),
     port: 0,
     trust_anchor: None,
   )
@@ -337,6 +367,76 @@ pub fn with_extra_claims(
   ProviderOptions(
     ..options,
     extra_claims: dict.insert(options.extra_claims, subject, claims),
+  )
+}
+
+/// One additional claim an access token carries, such as a namespaced roles
+/// claim, a permission claim or `name`, as a provider adds them to the JWT
+/// access tokens it issues. Build it with `access_claim`, which refuses
+/// reserved names, so a value of this type never names a claim the provider
+/// computes or a resource server verifies. It is a different type from
+/// `ExtraClaim` because an access token reserves different names than an ID
+/// token.
+pub opaque type AccessClaim {
+  AccessClaim(name: String, value: json.Json)
+}
+
+/// The claims an access claim can never name: JWT registered claims, the
+/// RFC 9068 claims the provider computes (`client_id`, `scope`), the client,
+/// token-id and scope claims of the other profiles `hellhound/resource`
+/// reads (`azp`, `appid`, `cid`, `uti`, `scp`), confirmation (`cnf`) and the
+/// introspection response's own fields (`active`, `token_type`).
+const reserved_access_claims = [
+  "iss", "sub", "aud", "exp", "iat", "nbf", "jti", "client_id", "scope", "scp",
+  "azp", "appid", "cid", "uti", "cnf", "active", "token_type",
+]
+
+/// An access-token claim with any JSON value:
+///
+/// ```gleam
+/// let assert Ok(roles) =
+///   testing.access_claim(
+///     "https://example.test/roles",
+///     json.array(["operator"], json.string),
+///   )
+/// let assert Ok(name) = testing.access_claim("name", json.string("Ada"))
+/// ```
+///
+/// Reserved names (`iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`,
+/// `client_id`, `scope`, `scp`, `azp`, `appid`, `cid`, `uti`, `cnf`,
+/// `active`, `token_type`) return `ReservedClaim`. Use `with_client_id`,
+/// `with_scopes` and the other `TokenSpec` functions for those. This is a
+/// provider assertion for tests, not a permission.
+pub fn access_claim(
+  name: String,
+  value: json.Json,
+) -> Result(AccessClaim, ExtraClaimError) {
+  case list.contains(reserved_access_claims, name) {
+    True -> Error(ReservedClaim(name))
+    False -> Ok(AccessClaim(name:, value:))
+  }
+}
+
+/// Add these claims for one subject to the access tokens issued from now on,
+/// at the token endpoint and by `issue_access_token`, replacing any access
+/// claims set for that subject before. A later claim of the same name
+/// replaces an earlier one; an empty list removes the subject's access
+/// claims. A subject without an entry gets none, so existing tokens are
+/// unchanged. A client-credentials token's subject is the client id, so an
+/// entry for the client id scripts service tokens.
+///
+/// The claims are in the signed JWT and in the introspection answer for it.
+/// They do not reach ID tokens or userinfo; `with_extra_claims` scripts
+/// those. A resource server reads them as in production, through
+/// `resource.decode_claims`.
+pub fn with_access_token_claims(
+  options: ProviderOptions,
+  subject: String,
+  claims: List(AccessClaim),
+) -> ProviderOptions {
+  ProviderOptions(
+    ..options,
+    access_claims: dict.insert(options.access_claims, subject, claims),
   )
 }
 
@@ -796,6 +896,21 @@ pub fn set_extra_claims(
   })
 }
 
+/// What `with_access_token_claims` does, for access tokens issued from now
+/// on. Tokens issued earlier keep the claims they were signed with.
+pub fn set_access_token_claims(
+  provider: Provider,
+  subject: String,
+  claims: List(AccessClaim),
+) -> Nil {
+  transact(provider.state, fn(s) {
+    #(
+      State(..s, options: with_access_token_claims(s.options, subject, claims)),
+      Nil,
+    )
+  })
+}
+
 /// What `with_granted_scopes` does, for logins from now on. An empty list
 /// grants no scope at all.
 pub fn set_granted_scopes(
@@ -1150,6 +1265,8 @@ pub opaque type TokenSpec {
     client_claim: Option(String),
     token_id_claim: Option(String),
     scope_claim: String,
+    client_id: Option(String),
+    claims: List(AccessClaim),
     forgery: Option(Forgery),
   )
 }
@@ -1166,7 +1283,8 @@ pub type Forgery {
 
 /// Defaults: audience the client id, no scopes, five minutes, `typ`
 /// `at+jwt`, the client id in `client_id` and a token id in `jti`: the
-/// RFC 9068 shape.
+/// RFC 9068 shape. The token carries the access claims scripted for the
+/// subject (`with_access_token_claims`) and no others.
 pub fn access_token(subject: String) -> TokenSpec {
   TokenSpec(
     subject:,
@@ -1178,6 +1296,8 @@ pub fn access_token(subject: String) -> TokenSpec {
     client_claim: Some("client_id"),
     token_id_claim: Some("jti"),
     scope_claim: "scope",
+    client_id: None,
+    claims: [],
     forgery: None,
   )
 }
@@ -1230,13 +1350,32 @@ pub fn with_scope_claim(spec: TokenSpec, claim: String) -> TokenSpec {
   TokenSpec(..spec, scope_claim: claim)
 }
 
+/// The client the token is issued to, in place of the provider's registered
+/// client (`client_id`): for a resource server that serves several OAuth
+/// clients, each with its own id. The default audience stays the
+/// registered client id; `with_audiences` sets another. The client need not
+/// be registered, as a resource server sees only the signed claim.
+pub fn with_client_id(spec: TokenSpec, client_id: String) -> TokenSpec {
+  TokenSpec(..spec, client_id: Some(client_id))
+}
+
+/// Add these claims to this token, after the access claims scripted for its
+/// subject; a claim here replaces a scripted claim of the same name, and a
+/// later claim of the same name replaces an earlier one. A claim named by
+/// the token's shape (`with_client_claim`, `with_token_id_claim`,
+/// `with_scope_claim`) keeps its computed value: the access claim of that
+/// name is dropped from the token and from its introspection answer.
+pub fn with_claims(spec: TokenSpec, claims: List(AccessClaim)) -> TokenSpec {
+  TokenSpec(..spec, claims:)
+}
+
 pub fn forged(spec: TokenSpec, forgery: Forgery) -> TokenSpec {
   TokenSpec(..spec, forgery: Some(forgery))
 }
 
 /// Mint a JWT access token (RFC 9068) signed with the provider's current
 /// key, or forged as `spec` says. The provider's introspection endpoint
-/// knows it too.
+/// knows it too and answers its access claims.
 pub fn issue_access_token(provider: Provider, spec: TokenSpec) -> String {
   transact(provider.state, fn(s) {
     let audiences = case spec.audiences {
@@ -1244,29 +1383,32 @@ pub fn issue_access_token(provider: Provider, spec: TokenSpec) -> String {
       audiences -> audiences
     }
     let iat = now(s)
+    let shape =
+      Shape(
+        token_type: spec.token_type,
+        client_claim: spec.client_claim,
+        token_id_claim: spec.token_id_claim,
+        scope_claim: spec.scope_claim,
+      )
     let claims =
       AccessClaims(
         issuer: option.unwrap(spec.issuer, s.issuer),
         subject: spec.subject,
-        client_id: s.options.client_id,
+        client_id: option.unwrap(spec.client_id, s.options.client_id),
         audiences:,
         scopes: spec.scopes,
         issued_at: iat,
         expires_at: iat + spec.ttl,
         jwt_id: secure.random_token(12),
-      )
-    let token =
-      mint(
-        s,
-        claims,
-        Shape(
-          token_type: spec.token_type,
-          client_claim: spec.client_claim,
-          token_id_claim: spec.token_id_claim,
-          scope_claim: spec.scope_claim,
+        extra: access_fields(
+          list.append(
+            scripted_access_claims(s.options, spec.subject),
+            spec.claims,
+          ),
+          shape,
         ),
-        spec.forgery,
       )
+    let token = mint(s, claims, shape, spec.forgery)
     #(
       State(
         ..s,
@@ -1569,6 +1711,7 @@ type AccessClaims {
     issued_at: Int,
     expires_at: Int,
     jwt_id: String,
+    extra: List(#(String, json.Json)),
   )
 }
 
@@ -1959,6 +2102,10 @@ fn issue(
       issued_at: iat,
       expires_at: iat + state.options.access_token_ttl,
       jwt_id: secure.random_token(12),
+      extra: access_fields(
+        scripted_access_claims(state.options, subject),
+        rfc9068_shape,
+      ),
     )
   let token = mint(state, claims, rfc9068_shape, None)
   #(
@@ -2044,6 +2191,34 @@ fn extra_fields(
   |> dict.to_list
 }
 
+fn scripted_access_claims(
+  options: ProviderOptions,
+  subject: String,
+) -> List(AccessClaim) {
+  dict.get(options.access_claims, subject) |> result.unwrap([])
+}
+
+/// The access claims a token minted in `shape` carries, one per name, the
+/// last of a repeated name winning. A claim the shape computes keeps its
+/// value, so an access claim of that name is dropped here, before the grant
+/// stores it: the signed token and the introspection answer read the same
+/// list. Reserved names cannot occur: `access_claim` refuses them.
+fn access_fields(
+  claims: List(AccessClaim),
+  shape: Shape,
+) -> List(#(String, json.Json)) {
+  claims
+  |> list.fold(dict.new(), fn(fields, claim) {
+    let AccessClaim(name:, value:) = claim
+    dict.insert(fields, name, value)
+  })
+  |> dict.drop([
+    shape.scope_claim,
+    ..option.values([shape.client_claim, shape.token_id_claim])
+  ])
+  |> dict.to_list
+}
+
 /// The header `typ` and the claim names a minted access token uses.
 type Shape {
   Shape(
@@ -2073,15 +2248,19 @@ fn access_claims_json(
     }
   }
   [
-    #("iss", json.string(claims.issuer)),
-    #("sub", json.string(claims.subject)),
-    #("aud", json.array(claims.audiences, json.string)),
-    #(shape.scope_claim, json.string(string.join(claims.scopes, " "))),
-    #("iat", json.int(claims.issued_at)),
-    #("exp", json.int(claims.expires_at)),
+    [
+      #("iss", json.string(claims.issuer)),
+      #("sub", json.string(claims.subject)),
+      #("aud", json.array(claims.audiences, json.string)),
+      #(shape.scope_claim, json.string(string.join(claims.scopes, " "))),
+      #("iat", json.int(claims.issued_at)),
+      #("exp", json.int(claims.expires_at)),
+    ],
+    named(shape.client_claim, claims.client_id),
+    named(shape.token_id_claim, claims.jwt_id),
+    claims.extra,
   ]
-  |> list.append(named(shape.client_claim, claims.client_id))
-  |> list.append(named(shape.token_id_claim, claims.jwt_id))
+  |> list.flatten
 }
 
 fn mint(

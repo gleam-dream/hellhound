@@ -21,6 +21,15 @@ minor version may break compatibility.
 - `hellhound/testing`: `with_client_claim`, `with_token_id_claim`,
   `with_scope_claim` and `issue_id_token`, to mint each provider's token shape
   and an ID token.
+- `hellhound/testing`: access tokens carry scripted claims.
+  `access_claim(name, value)` builds an `AccessClaim`, refusing `client_id`,
+  `scope` and the other claims the provider computes with `ReservedClaim`.
+  `with_access_token_claims` and `set_access_token_claims` add them to one
+  subject's access tokens at the token endpoint, from `issue_access_token`
+  and in introspection; ID tokens and userinfo are unchanged. On a
+  `TokenSpec`, `with_claims` adds claims to one minted token and
+  `with_client_id` names the client it is issued to, for a resource server
+  that serves several OAuth clients.
 
 ### Fixed
 
