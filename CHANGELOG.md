@@ -3,6 +3,14 @@
 Notable changes to Hellhound. Versions follow semantic versioning; before 1.0 a
 minor version may break compatibility.
 
+## Unreleased
+
+### Changed
+
+- Depends on `http_gun >= 0.4.0 and < 0.6.0`, admitting HTTP Gun 0.5. HTTP
+  Gun 0.5 breaks only `http_gun/testing`, which Hellhound does not use; the
+  public API is unchanged. The lock moves to HTTP Gun 0.5.0 and Sinal 0.3.1.
+
 ## 0.5.0
 
 Access tokens are checked under a named profile instead of an optional type
