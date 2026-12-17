@@ -33,7 +33,7 @@ packages = [
   { name = "mist", version = "6.0.3", build_tools = ["gleam"], requirements = ["exception", "gleam_erlang", "gleam_http", "gleam_otp", "gleam_stdlib", "glisten", "gramps", "hpack_erl", "logging"], otp_app = "mist", source = "hex", outer_checksum = "1B07F321D5FA0CB162D81496F2DE96AEB6EF8980F4F38230A4CC3F849497E020" },
   { name = "relay", version = "0.5.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "mist", "sinal"], otp_app = "relay", source = "hex", outer_checksum = "E9B64D6D13CFFA5B542395954A0D0DE11D8ECC92B84E3F906CCD854669D7AE42" },
   { name = "simplifile", version = "2.7.0", build_tools = ["gleam"], requirements = ["filepath", "gleam_stdlib"], otp_app = "simplifile", source = "hex", outer_checksum = "A2727627B063E87351934C7F7F008F2D1FDB16F6DE0B8C79F9E46459CFC9C164" },
-  { name = "sinal", version = "0.3.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_otp", "gleam_stdlib", "telemetry"], otp_app = "sinal", source = "hex", outer_checksum = "321F6843CE3C164F861FA71EC8FEC11880F6A2CAAEDBFAEB2B729406F72D6FE2" },
+  { name = "sinal", version = "0.3.1", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_otp", "gleam_stdlib", "telemetry"], otp_app = "sinal", source = "hex", outer_checksum = "ABC2FDE5106442BF55CD2939025BA63F187A667276CA43475B8F33A3299DFD05" },
   { name = "splitter", version = "1.3.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "splitter", source = "hex", outer_checksum = "8F1485306E0D59168A39E12ED8844F9F616EC59C3C63AFCFDAE04DBD68690CBC" },
   { name = "telemetry", version = "1.4.3", build_tools = ["rebar3"], requirements = [], otp_app = "telemetry", source = "hex", outer_checksum = "17A63581CF2E832A238287F5FE6811E8CA1F333249F1376AD653164A3C4770D4" },
   { name = "youid", version = "1.6.2", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_stdlib", "gleam_time"], otp_app = "youid", source = "hex", outer_checksum = "FD6FB83CCDC074F2C3687DDFB71B82C3680A35CB724F3100D1D07DBD43B559A5" },
@@ -45,6 +45,6 @@ gleam_stdlib = { version = ">= 0.70.0 and < 2.0.0" }
 gleam_time = { version = ">= 1.11.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.0.0 and < 2.0.0" }
 hellhound = { path = ".." }
-http_gun = { version = ">= 0.4.0 and < 0.5.0" }
+http_gun = { version = ">= 0.4.0 and < 0.6.0" }
 relay = { version = ">= 0.5.0 and < 0.6.0" }
 sinal = { version = ">= 0.2.0 and < 0.4.0" }
