@@ -146,6 +146,7 @@
 //// }
 //// ```
 
+import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/list
@@ -517,7 +518,7 @@ pub fn verify(
   validator: Validator(id),
   token: String,
 ) -> Result(AccessClaims(id), TokenError) {
-  let size = string.byte_size(token)
+  let size = bit_array.byte_size(bit_array.from_string(token))
   use _ <- result.try(case size == 0 || size > max_token_bytes {
     True -> Error(TokenTooLarge)
     False -> Ok(Nil)

@@ -631,7 +631,8 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
     check(
       case config.authentication {
         settings.SharedSecret(method: "client_secret_jwt", secret:) -> {
-          let size = string.byte_size(redacted.reveal(secret))
+          let size =
+            bit_array.byte_size(bit_array.from_string(redacted.reveal(secret)))
           size == 0 || size >= settings.hmac_key_bytes("HS256")
         }
         _ -> True
@@ -681,14 +682,16 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
 fn login_cookie_fits(config: Config) -> Bool {
   let longest =
     [config.redirect_uri, ..config.allowed_redirect_uris]
-    |> list.map(string.byte_size)
+    |> list.map(fn(value) { bit_array.byte_size(bit_array.from_string(value)) })
     |> list.fold(0, int.max)
   let scopes =
     config.scopes
-    |> list.map(fn(scope) { string.byte_size(scope) + 3 })
+    |> list.map(fn(scope) {
+      bit_array.byte_size(bit_array.from_string(scope)) + 3
+    })
     |> int.sum
-  string.byte_size(config.issuer)
-  + string.byte_size(config.client_id)
+  bit_array.byte_size(bit_array.from_string(config.issuer))
+  + bit_array.byte_size(bit_array.from_string(config.client_id))
   + longest
   + scopes
   <= 2048

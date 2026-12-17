@@ -933,7 +933,9 @@ pub fn begin_login(
   let cookie_value = login.seal(client.custody.keys, material)
   use _ <- result.try(
     case
-      string.byte_size(cookie_name) + 1 + string.byte_size(cookie_value)
+      bit_array.byte_size(bit_array.from_string(cookie_name))
+      + 1
+      + bit_array.byte_size(bit_array.from_string(cookie_value))
       <= max_cookie_bytes
     {
       True -> Ok(Nil)
@@ -977,7 +979,9 @@ fn whole_seconds(value: Duration) -> Int {
 fn login_extension(
   options: LoginOptions,
 ) -> Result(List(#(String, String)), LoginOptionProblem) {
-  let long = fn(value) { string.byte_size(value) > max_option_bytes }
+  let long = fn(value) {
+    bit_array.byte_size(bit_array.from_string(value)) > max_option_bytes
+  }
   use _ <- result.try(
     list.try_each(options.scopes, fn(scope) {
       case secure.valid_scope(scope) && !long(scope) {
@@ -3291,10 +3295,12 @@ pub fn introspect(
     settings.ResourceServer -> Error(IntrospectionNotSupported)
     _ -> Ok(Nil)
   })
-  use _ <- result.try(case string.byte_size(token) > max_token_bytes {
-    True -> Error(IntrospectionTokenTooLarge)
-    False -> Ok(Nil)
-  })
+  use _ <- result.try(
+    case bit_array.byte_size(bit_array.from_string(token)) > max_token_bytes {
+      True -> Error(IntrospectionTokenTooLarge)
+      False -> Ok(Nil)
+    },
+  )
   case token {
     "" -> Ok(InactiveToken)
     _ ->
