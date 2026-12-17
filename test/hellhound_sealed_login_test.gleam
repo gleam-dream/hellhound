@@ -4,6 +4,7 @@
 //// their own cookie, and a flood of login starts leaves no shared state
 //// that could refuse another browser's login.
 
+import gleam/bit_array
 import gleam/http/request.{type Request}
 import gleam/http/response
 import gleam/int
@@ -296,7 +297,7 @@ pub fn login_cookie_attributes_and_clearing_test() {
   )
   assert !string.contains(set, "Domain")
   // The cookie holds the sealed login, well under the 4 KiB browsers keep.
-  assert string.byte_size(set) < 1024
+  assert bit_array.byte_size(bit_array.from_string(set)) < 1024
   // The callback response expires exactly this login's cookie.
   let state = param(hellhound.login_url(redirect), "state")
   let callback =
@@ -353,5 +354,8 @@ pub fn login_cookie_too_large_for_a_browser_is_refused_test() {
     hellhound.begin_login(client, options(400))
   let assert Ok(redirect) = hellhound.begin_login(client, options(100))
   let #(name, value) = login_cookie(redirect)
-  assert string.byte_size(name) + 1 + string.byte_size(value) <= 4096
+  assert bit_array.byte_size(bit_array.from_string(name))
+    + 1
+    + bit_array.byte_size(bit_array.from_string(value))
+    <= 4096
 }

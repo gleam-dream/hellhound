@@ -206,14 +206,14 @@ fn serialize(
 }
 
 fn within_limit(value: String) -> Result(Nil, SignError) {
-  case string.byte_size(value) <= 65_536 {
+  case bit_array.byte_size(bit_array.from_string(value)) <= 65_536 {
     True -> Ok(Nil)
     False -> Error(PayloadTooLarge)
   }
 }
 
 fn valid_header(value: String) -> Bool {
-  string.byte_size(value) <= 1024
+  bit_array.byte_size(bit_array.from_string(value)) <= 1024
   && !string.contains(value, "\r")
   && !string.contains(value, "\n")
   && !string.contains(value, "\u{0}")

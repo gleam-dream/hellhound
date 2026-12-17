@@ -34,7 +34,8 @@ pub fn sha256_hex(value: String) -> String {
 pub fn constant_time_equal(a: String, b: String) -> Bool {
   let digest = fn(value: String) { crypto.hash(crypto.Sha256, <<value:utf8>>) }
   crypto.secure_compare(digest(a), digest(b))
-  && string.byte_size(a) == string.byte_size(b)
+  && bit_array.byte_size(bit_array.from_string(a))
+  == bit_array.byte_size(bit_array.from_string(b))
 }
 
 pub fn now_seconds() -> Int {

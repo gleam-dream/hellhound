@@ -3,9 +3,9 @@
 //// modules read it. Secret material is held behind closures (`Redacted`), so
 //// printing a configuration shows no credential.
 
+import gleam/bit_array
 import gleam/list
 import gleam/option.{type Option}
-import gleam/string
 import hellhound/internal/redacted.{type Redacted}
 import hellhound/store.{type Store}
 
@@ -134,7 +134,8 @@ pub fn hmac_key_bytes(algorithm: String) -> Int {
 pub fn assertion_algorithms(settings: Settings) -> List(String) {
   case settings.authentication {
     SharedSecret(method: "client_secret_jwt", secret:) -> {
-      let size = string.byte_size(redacted.reveal(secret))
+      let size =
+        bit_array.byte_size(bit_array.from_string(redacted.reveal(secret)))
       list.filter(["HS256", "HS384", "HS512"], fn(algorithm) {
         size >= hmac_key_bytes(algorithm)
       })
