@@ -91,9 +91,9 @@ Hellhound 0.5 depends on `sinal >= 0.2.0 and < 0.4.0`; 0.4 required `sinal` belo
 
 ## PostgreSQL adapter 0.2.2
 
-`hellhound_postgres` 0.2.2 (Git tag `hellhound_postgres-v0.2.2`) accepts `hellhound >= 0.4.0 and < 0.6.0` and `sinal >= 0.2.0 and < 0.4.0`. Release 0.2.1 requires Hellhound below 0.5.0 and Sinal below 0.3.0, so it cannot be resolved with Hellhound 0.5.
+`hellhound_postgres` 0.2.3 (Git tag `hellhound_postgres-v0.2.3`) accepts `hellhound >= 0.4.0 and < 0.6.0`, `sinal >= 0.2.0 and < 0.4.0` and `http_gun >= 0.4.0 and < 0.6.0`. Release 0.2.1 requires Hellhound below 0.5.0 and Sinal below 0.3.0, so it cannot be resolved with Hellhound 0.5. Release 0.2.2 requires HTTP Gun below 0.5.0, so it cannot be resolved with HTTP Gun 0.5.
 
-- Move to `ref = "hellhound_postgres-v0.2.2"` before or together with `hellhound >= 0.5.0 and < 0.6.0`. The adapter's API, schema and record format are unchanged.
+- Move to `ref = "hellhound_postgres-v0.2.3"` before or together with `hellhound >= 0.5.0 and < 0.6.0`. The adapter's API, schema and record format are unchanged.
 
 # Migrating from Hellhound 0.3 to 0.4
 
