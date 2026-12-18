@@ -16,22 +16,24 @@ Add Hellhound and Pog from Hex and the PostgreSQL adapter from its Git subdirect
 [dependencies]
 hellhound = ">= 0.5.0 and < 0.6.0"
 pog = ">= 4.1.0 and < 4.2.0"
-hellhound_postgres = { git = "https://github.com/gleam-dream/hellhound.git", ref = "hellhound_postgres-v0.2.2", path = "integrations/hellhound_postgres" }
+hellhound_postgres = { git = "https://github.com/gleam-dream/hellhound.git", ref = "hellhound_postgres-v0.2.3", path = "integrations/hellhound_postgres" }
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
 
-Release 0.2.2 accepts `hellhound >= 0.4.0 and < 0.6.0` and
-`sinal >= 0.2.0 and < 0.4.0`, so an application still on Hellhound 0.4 can use it
-with `hellhound = ">= 0.4.0 and < 0.5.0"`. Release 0.2.1 requires Hellhound below
-0.5.0 and Sinal below 0.3.0: move to `hellhound_postgres-v0.2.2` before or
-together with Hellhound 0.5 or Sinal 0.3. The adapter's API, schema and record
-format are the same in both releases.
+Release 0.2.3 accepts `hellhound >= 0.4.0 and < 0.6.0`,
+`sinal >= 0.2.0 and < 0.4.0` and `http_gun >= 0.4.0 and < 0.6.0`, so an
+application still on Hellhound 0.4 can use it with
+`hellhound = ">= 0.4.0 and < 0.5.0"`. Release 0.2.2 requires HTTP Gun below 0.5.0:
+move to `hellhound_postgres-v0.2.3` before or together with HTTP Gun 0.5. Release
+0.2.1 requires Hellhound below 0.5.0 and Sinal below 0.3.0: move to 0.2.3 before
+or together with Hellhound 0.5 or Sinal 0.3. The adapter's API, schema and record
+format are the same in all three releases.
 
 ### Upgrading from 0.2.0 to Hellhound 0.4
 
-Release 0.2.0 requires Hellhound 0.3; releases 0.2.1 and 0.2.2 accept Hellhound
-0.4. Change the `hellhound` and `hellhound_postgres` lines together: the
+Release 0.2.0 requires Hellhound 0.3; releases 0.2.1 through 0.2.3 accept
+Hellhound 0.4. Change the `hellhound` and `hellhound_postgres` lines together: the
 adapter to the value in the block above, and `hellhound` to
 `">= 0.4.0 and < 0.5.0"` or, with the
 [0.5 migration](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md),
