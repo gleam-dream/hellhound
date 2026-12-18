@@ -6,7 +6,7 @@
 > - Access tokens are checked under a profile: RFC 9068 by default, or `resource.with_profile` with `auth0()`, `okta()`, `entra_id_v1()`, `entra_id_v2()` or `custom`. `allow_any_token_type` is removed.
 > - `resource.Validator` and `resource.AccessClaims` take the token-id type as a parameter, such as `Validator(String)`.
 > - `resource.client_id` returns a `String`, and `resource.jwt_id` is replaced by `resource.token_id`, typed by the profile.
-> - `sinal >= 0.2.0 and < 0.4.0` is accepted; `hellhound_postgres` 0.2.2 is the adapter release for 0.5.
+> - `sinal >= 0.2.0 and < 0.4.0` is accepted; `hellhound_postgres` 0.2.3 is the adapter release for 0.5.
 
 [![CI](https://github.com/gleam-dream/hellhound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/hellhound/actions/workflows/ci.yml)
 [![hellhound on Hex](https://img.shields.io/hexpm/v/hellhound?label=Hex%3A%20hellhound)](https://hex.pm/packages/hellhound)
