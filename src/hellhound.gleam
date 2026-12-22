@@ -2952,8 +2952,12 @@ fn publish(
   case custody.publish(client.custody, command) {
     custody.Published(snapshot) -> access_of(client, snapshot)
     custody.PublishRejected -> Error(RefreshQuarantined(RefresherLost))
+    // The store did not act, and the provider may have rotated the refresh
+    // token: the recovery holds the only copy of the new tokens.
+    custody.PublishFailed(custody.Unavailable) | custody.PublishUnknown ->
+      Error(RefreshUnconfirmed(recovery))
+    // The session has ended, or its record does not open.
     custody.PublishFailed(error) -> Error(read_error(error))
-    custody.PublishUnknown -> Error(RefreshUnconfirmed(recovery))
   }
 }
 
