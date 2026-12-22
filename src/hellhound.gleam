@@ -2050,7 +2050,8 @@ pub type SessionError {
   SessionLost
   /// The session belongs to another client configuration.
   SessionForeign
-  /// The custody store did not answer.
+  /// The custody store did not answer. When it fails after the provider
+  /// returned new tokens, the error is `RefreshUnconfirmed` instead.
   SessionStoreUnavailable
   /// The stored session did not open (tampering, or an unknown sealing
   /// key). An operator must act: the record is kept, and `logout` would
@@ -2077,8 +2078,11 @@ pub type SessionError {
   /// Another request's refresh of this session did not settle within the
   /// refresh wait (default 5 s).
   RefreshWaitTimedOut
-  /// New tokens were received but custody did not confirm publishing them.
-  /// Call `recover_refresh`; the provider is not called again.
+  /// New tokens were received but custody did not confirm publishing them,
+  /// for example because the store failed. The value holds the only copy of
+  /// those tokens: keep it and call `recover_refresh` until the store
+  /// answers. The provider is not called again. If the value is dropped, the
+  /// session is quarantined and the user must sign in again.
   RefreshUnconfirmed(RefreshRecovery)
   /// The refresh recovery belongs to another client configuration.
   RefreshRecoveryForeign
@@ -2241,6 +2245,11 @@ fn access_of(
 /// session value is older than custody's, it uses the current revision. If
 /// a refresh decides nothing (`RetryLater`) while the current token has not
 /// expired, the current token is returned.
+///
+/// Handle `RefreshUnconfirmed` here, and from every function that refreshes
+/// (`refresh`, `current_identity`, `userinfo`): when the store fails after
+/// the provider returned new tokens, it is returned even while the current
+/// token has not expired, because the new tokens would otherwise be lost.
 pub fn access_token(
   client: Client,
   session: Session,
@@ -2962,7 +2971,10 @@ fn publish(
 }
 
 /// Resubmit an unconfirmed publication. The provider is not called; custody
-/// returns the published session if it already accepted it.
+/// returns the published session if it already accepted it, so repeating the
+/// call is safe. While the store still fails it returns `RefreshUnconfirmed`
+/// again. Recover promptly: custody remembers the session's last eight
+/// publications, and answers an older one with `RefreshQuarantined`.
 pub fn recover_refresh(
   client: Client,
   recovery: RefreshRecovery,
