@@ -2079,10 +2079,10 @@ pub type SessionError {
   /// refresh wait (default 5 s).
   RefreshWaitTimedOut
   /// New tokens were received but custody did not confirm publishing them,
-  /// for example because the store failed. The value holds the only copy of
-  /// those tokens: keep it and call `recover_refresh` until the store
-  /// answers. The provider is not called again. If the value is dropped, the
-  /// session is quarantined and the user must sign in again.
+  /// for example because the store failed. The value may hold the only copy
+  /// of those tokens: keep it and call `recover_refresh` until the store
+  /// answers. The provider is not called again. Dropping the value can
+  /// require a new sign-in, when custody did not store the tokens.
   RefreshUnconfirmed(RefreshRecovery)
   /// The refresh recovery belongs to another client configuration.
   RefreshRecoveryForeign
@@ -2249,7 +2249,7 @@ fn access_of(
 /// Handle `RefreshUnconfirmed` here, and from every function that refreshes
 /// (`refresh`, `current_identity`, `userinfo`): when the store fails after
 /// the provider returned new tokens, it is returned even while the current
-/// token has not expired, because the new tokens would otherwise be lost.
+/// token has not expired, because the new tokens could otherwise be lost.
 pub fn access_token(
   client: Client,
   session: Session,
@@ -2961,8 +2961,9 @@ fn publish(
   case custody.publish(client.custody, command) {
     custody.Published(snapshot) -> access_of(client, snapshot)
     custody.PublishRejected -> Error(RefreshQuarantined(RefresherLost))
-    // The store did not act, and the provider may have rotated the refresh
-    // token: the recovery holds the only copy of the new tokens.
+    // Custody did not confirm the write, and the provider may have rotated
+    // the refresh token: the recovery may hold the only copy of the new
+    // tokens.
     custody.PublishFailed(custody.Unavailable) | custody.PublishUnknown ->
       Error(RefreshUnconfirmed(recovery))
     // The session has ended, or its record does not open.
@@ -2973,8 +2974,9 @@ fn publish(
 /// Resubmit an unconfirmed publication. The provider is not called; custody
 /// returns the published session if it already accepted it, so repeating the
 /// call is safe. While the store still fails it returns `RefreshUnconfirmed`
-/// again. Recover promptly: custody remembers the session's last eight
-/// publications, and answers an older one with `RefreshQuarantined`.
+/// again. Past the session's absolute lifetime it returns
+/// `SessionNotFound`. Recover promptly: custody remembers the session's last
+/// eight publications, and answers an older one with `RefreshQuarantined`.
 pub fn recover_refresh(
   client: Client,
   recovery: RefreshRecovery,

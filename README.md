@@ -473,9 +473,9 @@ configuration alone supplies no introspection credentials.
   `Recover` evidence for `recover_custody` or `recover_refresh`.
 - Handle `RefreshUnconfirmed` from `access_token`, `refresh`, `current_identity`
   and `userinfo`. A store outage during a refresh returns it, even while the old
-  access token is still valid. It holds the only copy of the new tokens: keep it
-  and call `recover_refresh` until the store answers, or the user must sign in
-  again.
+  access token is still valid. It may hold the only copy of the new tokens: keep
+  it and call `recover_refresh` until the store answers. Dropping it can require
+  a new sign-in.
 - Provider traffic uses verified HTTPS and public destinations by default.
   Login checks issuer, audience, nonce and callback matching. Register every
   allowed callback address with the provider.

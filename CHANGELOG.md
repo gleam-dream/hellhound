@@ -22,6 +22,9 @@ minor version may break compatibility.
   `userinfo` can return it where they used the old, still valid access token
   before. `[hellhound, refresh]` telemetry reports these refreshes as
   `unconfirmed` instead of `unavailable`.
+- `recover_refresh` no longer returns tokens past the session's absolute
+  lifetime. It answers `SessionNotFound`, as every other use of the session
+  does.
 
 ## 0.5.0
 
