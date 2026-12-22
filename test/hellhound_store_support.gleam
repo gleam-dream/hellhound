@@ -1,14 +1,21 @@
 //// Fault injection around a `hellhound/store.Store`: slow reads, lost write
-//// acknowledgements (the write happens, the reply is lost), and a hook run
-//// after each read. Faults are set through a small control actor.
+//// acknowledgements (the write happens, the reply is lost), outages (the store
+//// does not act), and a hook run after each read. Faults are set through a small control actor.
 
 import gleam/crypto
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/otp/actor
 import hellhound/config
 import hellhound/store.{type Store}
 import hellhound/testing
+
+/// Which calls answer `StoreUnavailable` without acting.
+pub type Outage {
+  ReadsFail
+  WritesFail
+}
 
 pub type Faults {
   Faults(
@@ -19,6 +26,9 @@ pub type Faults {
     /// `StoreOutcomeUnknown`.
     lose_ack_of: Option(Int),
     ack_delay_ms: Int,
+    /// An outage that begins once this many more writes were admitted, and
+    /// lasts until `end_outage`.
+    outage: Option(#(Int, Outage)),
     /// Run after each successful `get`.
     after_get: fn() -> Nil,
     puts: Int,
@@ -31,7 +41,13 @@ pub type Control =
 pub opaque type Message {
   Read(reply: Subject(Faults))
   Change(fn(Faults) -> Faults)
-  CountPut(reply: Subject(Bool))
+  CountPut(reply: Subject(PutFault))
+}
+
+type PutFault {
+  NoFault
+  LoseAck
+  Refuse
 }
 
 pub fn faulty(inner: Store) -> #(Store, Control) {
@@ -40,6 +56,7 @@ pub fn faulty(inner: Store) -> #(Store, Control) {
       get_delay_ms: 0,
       lose_ack_of: None,
       ack_delay_ms: 0,
+      outage: None,
       after_get: fn() { Nil },
       puts: 0,
     ))
@@ -50,10 +67,22 @@ pub fn faulty(inner: Store) -> #(Store, Control) {
           actor.continue(faults)
         }
         Change(change) -> actor.continue(change(faults))
+        CountPut(reply) if faults.outage == Some(#(0, WritesFail)) -> {
+          process.send(reply, Refuse)
+          actor.continue(faults)
+        }
         CountPut(reply) -> {
           let puts = faults.puts + 1
           let lose = faults.lose_ack_of == Some(puts)
-          process.send(reply, lose)
+          process.send(reply, case lose {
+            True -> LoseAck
+            False -> NoFault
+          })
+          let outage =
+            option.map(faults.outage, fn(outage) {
+              #(int.max(outage.0 - 1, 0), outage.1)
+            })
+          let faults = Faults(..faults, outage:)
           let faults = case lose {
             True -> Faults(..faults, lose_ack_of: None, puts: 0)
             False -> Faults(..faults, puts:)
@@ -69,16 +98,21 @@ pub fn faulty(inner: Store) -> #(Store, Control) {
       get: fn(key) {
         let faults = process.call(control, 1000, Read)
         process.sleep(faults.get_delay_ms)
-        let found = store.get(inner, key)
-        faults.after_get()
-        found
+        case faults.outage {
+          Some(#(0, ReadsFail)) -> Error(store.StoreUnavailable)
+          _ -> {
+            let found = store.get(inner, key)
+            faults.after_get()
+            found
+          }
+        }
       },
       put: fn(record, condition) {
-        let lose = process.call(control, 1000, CountPut)
-        let written = store.put(inner, record, condition)
-        case lose {
-          False -> written
-          True -> {
+        case process.call(control, 1000, CountPut) {
+          Refuse -> Error(store.StoreUnavailable)
+          NoFault -> store.put(inner, record, condition)
+          LoseAck -> {
+            let _ = store.put(inner, record, condition)
             let faults = process.call(control, 1000, Read)
             process.sleep(faults.ack_delay_ms)
             Error(store.StoreOutcomeUnknown)
@@ -100,6 +134,15 @@ pub fn set(control: Control, change: fn(Faults) -> Faults) -> Nil {
 /// Lose the acknowledgement of the n-th write from now.
 pub fn lose_ack_of(control: Control, n: Int) -> Nil {
   set(control, fn(f) { Faults(..f, lose_ack_of: Some(n), puts: 0) })
+}
+
+/// Begin an outage once `n` more writes were admitted.
+pub fn outage_after(control: Control, n: Int, outage: Outage) -> Nil {
+  set(control, fn(f) { Faults(..f, outage: Some(#(n, outage))) })
+}
+
+pub fn end_outage(control: Control) -> Nil {
+  set(control, fn(f) { Faults(..f, outage: None) })
 }
 
 pub fn sealing_key() -> config.SealingKey {

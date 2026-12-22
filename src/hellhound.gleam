@@ -2050,7 +2050,8 @@ pub type SessionError {
   SessionLost
   /// The session belongs to another client configuration.
   SessionForeign
-  /// The custody store did not answer.
+  /// The custody store did not answer. When it fails after the provider
+  /// returned new tokens, the error is `RefreshUnconfirmed` instead.
   SessionStoreUnavailable
   /// The stored session did not open (tampering, or an unknown sealing
   /// key). An operator must act: the record is kept, and `logout` would
@@ -2077,8 +2078,11 @@ pub type SessionError {
   /// Another request's refresh of this session did not settle within the
   /// refresh wait (default 5 s).
   RefreshWaitTimedOut
-  /// New tokens were received but custody did not confirm publishing them.
-  /// Call `recover_refresh`; the provider is not called again.
+  /// New tokens were received but custody did not confirm publishing them,
+  /// for example because the store failed. The value may hold the only copy
+  /// of those tokens: keep it and call `recover_refresh` until the store
+  /// answers. The provider is not called again. Dropping the value can
+  /// require a new sign-in, when custody did not store the tokens.
   RefreshUnconfirmed(RefreshRecovery)
   /// The refresh recovery belongs to another client configuration.
   RefreshRecoveryForeign
@@ -2241,6 +2245,11 @@ fn access_of(
 /// session value is older than custody's, it uses the current revision. If
 /// a refresh decides nothing (`RetryLater`) while the current token has not
 /// expired, the current token is returned.
+///
+/// Handle `RefreshUnconfirmed` here, and from every function that refreshes
+/// (`refresh`, `current_identity`, `userinfo`): when the store fails after
+/// the provider returned new tokens, it is returned even while the current
+/// token has not expired, because the new tokens could otherwise be lost.
 pub fn access_token(
   client: Client,
   session: Session,
@@ -2952,13 +2961,22 @@ fn publish(
   case custody.publish(client.custody, command) {
     custody.Published(snapshot) -> access_of(client, snapshot)
     custody.PublishRejected -> Error(RefreshQuarantined(RefresherLost))
+    // Custody did not confirm the write, and the provider may have rotated
+    // the refresh token: the recovery may hold the only copy of the new
+    // tokens.
+    custody.PublishFailed(custody.Unavailable) | custody.PublishUnknown ->
+      Error(RefreshUnconfirmed(recovery))
+    // The session has ended, or its record does not open.
     custody.PublishFailed(error) -> Error(read_error(error))
-    custody.PublishUnknown -> Error(RefreshUnconfirmed(recovery))
   }
 }
 
 /// Resubmit an unconfirmed publication. The provider is not called; custody
-/// returns the published session if it already accepted it.
+/// returns the published session if it already accepted it, so repeating the
+/// call is safe. While the store still fails it returns `RefreshUnconfirmed`
+/// again. Past the session's absolute lifetime it returns
+/// `SessionNotFound`. Recover promptly: custody remembers the session's last
+/// eight publications, and answers an older one with `RefreshQuarantined`.
 pub fn recover_refresh(
   client: Client,
   recovery: RefreshRecovery,

@@ -567,6 +567,8 @@ pub type PublishReply {
   PublishUnknown
 }
 
+/// Apply a publication, or return the receipt of an earlier identical one.
+/// Neither happens past the session's absolute lifetime.
 pub fn publish(custody: Custody, command: Publish) -> PublishReply {
   let reference = command.reference
   use current, version <- transition(
@@ -577,10 +579,13 @@ pub fn publish(custody: Custody, command: Publish) -> PublishReply {
     PublishFailed,
     PublishUnknown,
   )
+  let now = custody.clock()
   case current {
     None -> Done(PublishFailed(missing(custody, reference)))
     Some(Ended(..)) -> Done(PublishFailed(Missing))
     Some(Live(entry)) if entry.provider != command.provider ->
+      Done(PublishFailed(Missing))
+    Some(Live(entry)) if now >= entry.created_at + custody.absolute ->
       Done(PublishFailed(Missing))
     Some(Live(entry)) ->
       case list.key_find(entry.publications, command.command_id) {
@@ -618,7 +623,7 @@ pub fn publish(custody: Custody, command: Publish) -> PublishReply {
                   tokens:,
                   revision:,
                   refresh: Idle,
-                  last_used_at: custody.clock(),
+                  last_used_at: now,
                   publications: list.take(
                     [#(command.command_id, revision), ..entry.publications],
                     8,

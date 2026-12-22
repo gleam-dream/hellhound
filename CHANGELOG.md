@@ -11,6 +11,21 @@ minor version may break compatibility.
   Gun 0.5 breaks only `http_gun/testing`, which Hellhound does not use; the
   public API is unchanged. The lock moves to HTTP Gun 0.5.0 and Sinal 0.3.1.
 
+### Fixed
+
+- **A store outage during a refresh no longer loses the sign-in.** When the
+  custody store failed after the provider had returned new tokens, Hellhound
+  answered `SessionStoreUnavailable` and dropped them, and the user had to sign
+  in again. It now answers `RefreshUnconfirmed`, and `recover_refresh` saves the
+  tokens once the store answers. No type or function changed, but **applications
+  must handle `RefreshUnconfirmed` during a store outage**: `access_token` and
+  `userinfo` can return it where they used the old, still valid access token
+  before. `[hellhound, refresh]` telemetry reports these refreshes as
+  `unconfirmed` instead of `unavailable`.
+- `recover_refresh` no longer returns tokens past the session's absolute
+  lifetime. It answers `SessionNotFound`, as every other use of the session
+  does.
+
 ## 0.5.0
 
 Access tokens are checked under a named profile instead of an optional type
