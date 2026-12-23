@@ -8,8 +8,9 @@ import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
-import hellhound/internal/transport.{Failure, Ipv4, Ipv6, NotSent, Sent}
+import hellhound/internal/transport.{Failure, NotSent, Sent}
 import hellhound_test_support as support
+import http_gun/destination.{Ipv4}
 import oidcc_transport
 
 fn policy() -> transport.Policy {
@@ -215,44 +216,6 @@ pub fn resolution_happens_once_test() {
       support.server_url(s, "/x"),
     )
   assert support.clock_read(counter) == 1
-}
-
-pub fn classify_address_test() {
-  let cases = [
-    #(Ipv4(8, 8, 8, 8), transport.Public),
-    #(Ipv4(127, 0, 0, 1), transport.Loopback),
-    #(Ipv4(10, 1, 2, 3), transport.Private),
-    #(Ipv4(172, 16, 0, 1), transport.Private),
-    #(Ipv4(172, 32, 0, 1), transport.Public),
-    #(Ipv4(192, 168, 1, 1), transport.Private),
-    #(Ipv4(169, 254, 169, 254), transport.Reserved),
-    #(Ipv4(100, 64, 0, 1), transport.Private),
-    #(Ipv4(0, 0, 0, 0), transport.Reserved),
-    #(Ipv4(224, 0, 0, 1), transport.Reserved),
-    #(Ipv4(255, 255, 255, 255), transport.Reserved),
-    #(Ipv6(0, 0, 0, 0, 0, 0, 0, 1), transport.Loopback),
-    #(Ipv6(0, 0, 0, 0, 0, 0xFFFF, 0xA9FE, 0xA9FE), transport.Reserved),
-    #(Ipv6(0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1), transport.Loopback),
-    #(Ipv6(0xFD00, 0, 0, 0, 0, 0, 0, 1), transport.Private),
-    #(Ipv6(0xFE80, 0, 0, 0, 0, 0, 0, 1), transport.Reserved),
-    #(Ipv6(0x2606, 0x4700, 0, 0, 0, 0, 0, 1), transport.Public),
-    #(Ipv6(0x64, 0xFF9B, 0, 0, 0, 0, 0x0A00, 1), transport.Private),
-    // Cloud metadata services inside ranges `allow_private` admits stay
-    // reserved, like 169.254.169.254.
-    #(Ipv6(0xFD00, 0xEC2, 0, 0, 0, 0, 0, 0x254), transport.Reserved),
-    #(Ipv4(100, 100, 100, 200), transport.Reserved),
-    // IPv6 special-purpose ranges that are not public unicast:
-    // Teredo, benchmarking, ORCHID v1/v2, documentation 3fff::/20.
-    #(Ipv6(0x2001, 0, 0x4136, 0xE378, 0, 0, 0, 1), transport.Reserved),
-    #(Ipv6(0x2001, 2, 0, 0, 0, 0, 0, 1), transport.Reserved),
-    #(Ipv6(0x2001, 0x10, 0, 0, 0, 0, 0, 1), transport.Reserved),
-    #(Ipv6(0x2001, 0x2F, 0, 0, 0, 0, 0, 1), transport.Reserved),
-    #(Ipv6(0x3FFF, 0x0FFF, 0, 0, 0, 0, 0, 1), transport.Reserved),
-    #(Ipv6(0x3FFF, 0x1000, 0, 0, 0, 0, 0, 1), transport.Public),
-  ]
-  list.each(cases, fn(c) {
-    assert #(c.0, transport.classify(c.0)) == #(c.0, c.1)
-  })
 }
 
 // --- oidcc adapter -------------------------------------------------------------

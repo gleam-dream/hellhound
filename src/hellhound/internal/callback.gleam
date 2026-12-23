@@ -33,14 +33,12 @@ pub type Malformed {
   InvalidParameterValue
 }
 
-pub fn parse(input: String, form_encoded: Bool) -> Result(Parsed, Malformed) {
+/// Query and form body share one encoding.
+pub fn parse(input: String) -> Result(Parsed, Malformed) {
   use <- guard(
     bit_array.byte_size(bit_array.from_string(input)) > max_input_bytes,
     InputTooLarge,
   )
-  // Query and form body share one encoding; `form_encoded` only records
-  // which one the caller received.
-  let _ = form_encoded
   use pairs <- result.try(decode_pairs(input))
   use params <- result.try(unique(pairs))
   use state <- result.try(required(params, "state", MissingState))

@@ -585,7 +585,7 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
       InvalidClientId,
     ),
     check(
-      !relying_party || valid_redirect_uri(config.redirect_uri),
+      !relying_party || secure.valid_redirect_uri(config.redirect_uri),
       InvalidRedirectUri,
     ),
     check(
@@ -647,11 +647,11 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
   ]
   let scope_errors =
     config.scopes
-    |> list.filter(fn(scope) { !valid_scope(scope) })
+    |> list.filter(fn(scope) { !secure.valid_scope(scope) })
     |> list.map(InvalidScope)
   let redirect_errors =
     config.allowed_redirect_uris
-    |> list.filter(fn(uri) { !valid_redirect_uri(uri) })
+    |> list.filter(fn(uri) { !secure.valid_redirect_uri(uri) })
     |> list.map(InvalidAllowedRedirectUri)
   let host_errors = case config.allowed_hosts {
     None -> []
@@ -763,11 +763,6 @@ fn describe_limit(which: Limit) -> String {
   }
 }
 
-/// RFC 6749 §3.3: scope-token = 1*( %x21 / %x23-5B / %x5D-7E ).
-fn valid_scope(scope: String) -> Bool {
-  secure.valid_scope(scope)
-}
-
 fn valid_issuer(issuer: String) -> Bool {
   case uri.parse(issuer) {
     Ok(uri.Uri(
@@ -783,10 +778,6 @@ fn valid_issuer(issuer: String) -> Bool {
       && !string.contains(issuer, "?")
     _ -> False
   }
-}
-
-fn valid_redirect_uri(redirect: String) -> Bool {
-  secure.valid_redirect_uri(redirect)
 }
 
 fn valid_host(host: String) -> Bool {

@@ -339,7 +339,6 @@ fn token_response(
     expires_in: raw.expires_in,
     refresh_token: raw.refresh_token,
     id_token:,
-    id_token_malformed: False,
     scopes: raw.scopes,
   ))
 }

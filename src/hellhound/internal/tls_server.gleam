@@ -31,14 +31,6 @@ pub type ListenError {
   ListenFailed
 }
 
-/// Listen on a free port of 127.0.0.1.
-pub fn start(
-  pki: Pki,
-  handle: fn(Request(String)) -> Response(String),
-) -> Result(Server, Nil) {
-  start_on(pki, 0, handle) |> result.replace_error(Nil)
-}
-
 /// Listen on `port` of 127.0.0.1 only; 0 lets the OS pick a free port.
 pub fn start_on(
   pki: Pki,

@@ -386,7 +386,7 @@ fn start_tree(
     |> memory(names.memory_custody)
     |> supervisor.add(
       supervision.worker(fn() {
-        sweeper.start(names.sweeper, [client.custody.port], settings.clock)
+        sweeper.start(names.sweeper, client.custody.port, settings.clock)
       }),
     )
   case supervisor.start(builder) {
@@ -1308,7 +1308,7 @@ fn parse_callback(
       }
     _, _ -> Error(CallbackMalformed(UnexpectedResponseMode))
   })
-  callback.parse(raw, mode == settings.FormPost)
+  callback.parse(raw)
   |> result.map_error(fn(problem) {
     CallbackMalformed(case problem {
       callback.InputTooLarge -> CallbackTooLarge
@@ -1509,13 +1509,7 @@ fn accept_identity(
   material: login.Material,
   response: protocol.TokenResponse,
 ) -> Result(#(VerifiedIdentity, custody.Identity), IdentityProblem) {
-  use id_token <- result.try(
-    case response.id_token, response.id_token_malformed {
-      Some(id_token), False -> Ok(id_token)
-      _, True -> Error(MalformedIdToken)
-      None, False -> Error(MissingIdToken)
-    },
-  )
+  use id_token <- result.try(option.to_result(response.id_token, MissingIdToken))
   let claims = id_token.claims
   let issuer = client.settings.issuer
   let client_id = client.settings.client_id
@@ -2879,10 +2873,6 @@ fn refreshed_update(
   use access <- result.try(case response.access_token {
     Some(token) -> Ok(token)
     None -> Error(RefreshResponseMalformed)
-  })
-  use _ <- result.try(case response.id_token_malformed {
-    True -> Error(RefreshResponseMalformed)
-    False -> Ok(Nil)
   })
   let client_id = client.settings.client_id
   use id_token <- result.try(case response.id_token {

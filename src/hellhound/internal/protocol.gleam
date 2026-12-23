@@ -60,7 +60,6 @@ pub type TokenResponse {
     expires_in: Option(Int),
     refresh_token: Option(String),
     id_token: Option(IdToken),
-    id_token_malformed: Bool,
     scopes: List(String),
   )
 }

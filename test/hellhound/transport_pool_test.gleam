@@ -10,9 +10,11 @@ import gleam/otp/actor
 import gleam/otp/static_supervisor as supervisor
 import gleam/string
 import hellhound
+import hellhound/internal/secure
 import hellhound/internal/transport.{Failure, NotSent, Sent}
 import hellhound_login_test
 import hellhound_test_support as support
+import http_gun/destination
 
 type Server
 
@@ -135,7 +137,7 @@ pub fn a_caller_that_dies_leaves_the_pool_serving_test() {
 pub fn a_peer_that_never_reads_ends_at_the_deadline_test() {
   use pooled, _ <- with_pool
   let #(port, server) = silent_server("localhost", Nil)
-  let started = transport.monotonic_ms()
+  let started = secure.monotonic_ms()
   let result =
     transport.send(
       transport.Policy(..pooled, timeout_ms: 500),
@@ -147,7 +149,7 @@ pub fn a_peer_that_never_reads_ends_at_the_deadline_test() {
       ),
     )
   assert result == Error(Failure(Sent, transport.Timeout))
-  assert transport.monotonic_ms() - started < 1500
+  assert secure.monotonic_ms() - started < 1500
   stop(server)
 }
 
@@ -179,9 +181,9 @@ pub fn metadata_addresses_are_refused_with_private_permission_test() {
       "https://idp.example/x",
     )
   }
-  assert refused(transport.Ipv4(100, 100, 100, 200))
+  assert refused(destination.Ipv4(100, 100, 100, 200))
     == Error(Failure(NotSent, transport.DestinationRejected))
-  assert refused(transport.Ipv6(0xFD00, 0xEC2, 0, 0, 0, 0, 0, 0x254))
+  assert refused(destination.Ipv6(0xFD00, 0xEC2, 0, 0, 0, 0, 0, 0x254))
     == Error(Failure(NotSent, transport.DestinationRejected))
 }
 

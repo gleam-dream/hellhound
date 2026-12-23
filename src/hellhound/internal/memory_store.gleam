@@ -27,7 +27,6 @@ pub opaque type Message {
   )
   DeleteExpired(now: Timestamp, reply: Subject(Int))
   Epoch(reply: Subject(String))
-  Size(reply: Subject(Int))
 }
 
 type State {
@@ -84,10 +83,6 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
     }
     Epoch(reply) -> {
       process.send(reply, state.epoch)
-      actor.continue(state)
-    }
-    Size(reply) -> {
-      process.send(reply, dict.size(state.records))
       actor.continue(state)
     }
   }
@@ -147,14 +142,5 @@ pub fn epoch(
   timeout_ms: Int,
 ) -> Result(String, StoreError) {
   call.call(subject, timeout_ms, Epoch)
-  |> result.replace_error(store.StoreUnavailable)
-}
-
-/// The number of records held (tests).
-pub fn size(
-  subject: Subject(Message),
-  timeout_ms: Int,
-) -> Result(Int, StoreError) {
-  call.call(subject, timeout_ms, Size)
   |> result.replace_error(store.StoreUnavailable)
 }

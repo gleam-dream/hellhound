@@ -60,7 +60,7 @@ pub type Policy {
     max_header_bytes: Int,
     max_headers: Int,
     /// Test seam: replaces DNS resolution. Never set in production config.
-    resolver: Option(fn(String, Int) -> Result(List(Address), Nil)),
+    resolver: Option(fn(String, Int) -> Result(List(destination.Address), Nil)),
     /// The shared client to use; `None` uses a one-shot client.
     pool: Option(Pool),
     /// Carried into HTTP Gun's and Hellhound's request events.
@@ -128,18 +128,6 @@ pub type Class {
 
 pub type Failure {
   Failure(stage: Stage, class: Class)
-}
-
-pub type Address {
-  Ipv4(Int, Int, Int, Int)
-  Ipv6(Int, Int, Int, Int, Int, Int, Int, Int)
-}
-
-pub type AddressClass {
-  Public
-  Loopback
-  Private
-  Reserved
 }
 
 /// Largest request body Hellhound sends: its requests are small form posts.
@@ -283,7 +271,6 @@ pub fn gun_config(policy: Policy) -> config.Config {
     Some(resolve) ->
       config.with_resolver(configured, fn(host, remaining) {
         resolve(host, duration.to_milliseconds(remaining))
-        |> result.map(list.map(_, to_gun_address))
       })
     None -> configured
   }
@@ -470,25 +457,6 @@ fn limit_class(reason: error.Reason) -> Class {
 
 fn not_sent(class: Class) -> Result(a, Failure) {
   Error(Failure(NotSent, class))
-}
-
-// ---------------------------------------------------------------------------
-// Destination classification (HTTP Gun's table)
-
-pub fn classify(address: Address) -> AddressClass {
-  case destination.classify(to_gun_address(address)) {
-    destination.Public -> Public
-    destination.Loopback -> Loopback
-    destination.Private -> Private
-    destination.Reserved -> Reserved
-  }
-}
-
-fn to_gun_address(address: Address) -> destination.Address {
-  case address {
-    Ipv4(a, b, c, d) -> destination.Ipv4(a, b, c, d)
-    Ipv6(a, b, c, d, e, f, g, h) -> destination.Ipv6(a, b, c, d, e, f, g, h)
-  }
 }
 
 // ---------------------------------------------------------------------------
