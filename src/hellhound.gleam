@@ -197,10 +197,7 @@ pub fn new(config: Config) -> Result(Client, StartError) {
 /// the startup timeout (default 15 s).
 pub fn start(client: Client) -> Result(Nil, StartError) {
   use _ <- result.try(ensure_applications())
-  use _ <- result.try(case process.named(client.names.supervisor) {
-    Ok(_) -> Error(AlreadyStarted)
-    Error(Nil) -> Ok(Nil)
-  })
+  use _ <- result.try(not_started(client.names))
   let settings = client.settings
   let deadline = secure.monotonic_ms() + settings.startup_timeout_ms
   use pid <- result.try(start_tree(client, deadline))
@@ -233,15 +230,7 @@ pub fn start(client: Client) -> Result(Nil, StartError) {
     Error(_) -> {
       // This PID is the tree this call created, never a later name owner.
       // Cleanup cannot extend the startup deadline by stop's five seconds.
-      let monitor = process.monitor(pid)
-      // When this process started the tree, it also stops being told of the exit.
-      process.unlink(pid)
-      request_shutdown(pid, int.max(0, deadline - secure.monotonic_ms()))
-      let _ =
-        process.new_selector()
-        |> process.select_specific_monitor(monitor, fn(_) { Nil })
-        |> process.selector_receive(int.max(0, deadline - secure.monotonic_ms()))
-      process.demonitor_process(monitor)
+      shut_down(pid, deadline)
       outcome
     }
   }
@@ -283,19 +272,22 @@ pub fn supervised(client: Client) -> supervision.ChildSpecification(Client) {
 pub fn stop(client: Client) -> Nil {
   case process.named(client.names.supervisor) {
     Error(Nil) -> Nil
-    Ok(pid) -> {
-      let monitor = process.monitor(pid)
-      // When this process started the tree, it also stops being told of the exit.
-      process.unlink(pid)
-      request_shutdown(pid, 5000)
-      let _ =
-        process.new_selector()
-        |> process.select_specific_monitor(monitor, fn(_) { Nil })
-        |> process.selector_receive(5000)
-      process.demonitor_process(monitor)
-      Nil
-    }
+    Ok(pid) -> shut_down(pid, secure.monotonic_ms() + 5000)
   }
+}
+
+/// Request the tree's shutdown and wait for its exit until `deadline`.
+fn shut_down(pid: process.Pid, deadline: Int) -> Nil {
+  let monitor = process.monitor(pid)
+  // When this process started the tree, it also stops being told of the exit.
+  process.unlink(pid)
+  request_shutdown(pid, int.max(0, deadline - secure.monotonic_ms()))
+  let _ =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(int.max(0, deadline - secure.monotonic_ms()))
+  process.demonitor_process(monitor)
+  Nil
 }
 
 /// Ask the client supervisor `pid` to shut its children down and exit.
@@ -341,16 +333,20 @@ fn ensure_applications() -> Result(Nil, StartError) {
   }
 }
 
+fn not_started(names: runtime.Names) -> Result(Nil, StartError) {
+  case process.named(names.supervisor) {
+    Ok(_) -> Error(AlreadyStarted)
+    Error(Nil) -> Ok(Nil)
+  }
+}
+
 fn start_tree(
   client: Client,
   deadline: Int,
 ) -> Result(process.Pid, StartError) {
   let settings = client.settings
   let names = client.names
-  use _ <- result.try(case process.named(names.supervisor) {
-    Ok(_) -> Error(AlreadyStarted)
-    Error(Nil) -> Ok(Nil)
-  })
+  use _ <- result.try(not_started(names))
   use _ <- result.try(
     runtime.await_previous_children(names, deadline)
     |> result.replace_error(StartupTimedOut),
@@ -428,23 +424,10 @@ fn compatibility(
 ) -> List(Incompatibility) {
   let method = settings.authentication_method(settings)
   let assertion_algorithms = settings.assertion_algorithms(settings)
-  let client_checks = [
+  // In the order they are reported; a service client logs nobody in.
+  let checks = [
     #(
-      list.contains(metadata.auth_methods, method),
-      AuthenticationMethodUnsupported,
-    ),
-    #(
-      assertion_algorithms == []
-        || list.any(assertion_algorithms, list.contains(
-        metadata.auth_signing_algorithms,
-        _,
-      )),
-      NoCommonAssertionAlgorithm,
-    ),
-    #(option.is_some(metadata.token_endpoint), MissingTokenEndpoint),
-  ]
-  let login_checks = [
-    #(
+      LoginOnly,
       case metadata.code_challenge_methods {
         Some(methods) -> list.contains(methods, "S256")
         // Omitted entirely: acceptable only under the explicit opt-in.
@@ -453,10 +436,12 @@ fn compatibility(
       NoS256,
     ),
     #(
+      LoginOnly,
       list.contains(metadata.grant_types, "authorization_code"),
       AuthorizationCodeGrantUnsupported,
     ),
     #(
+      LoginOnly,
       list.contains(
         metadata.response_modes,
         response_mode_name(settings.response_mode),
@@ -464,58 +449,63 @@ fn compatibility(
       ResponseModeUnsupported,
     ),
     #(
+      AnyClient,
+      list.contains(metadata.auth_methods, method),
+      AuthenticationMethodUnsupported,
+    ),
+    #(
+      LoginOnly,
       list.any(settings.signing_algorithms, list.contains(
         metadata.id_token_algorithms,
         _,
       )),
       NoCommonSigningAlgorithm,
     ),
-    #(!metadata.requires_par, RequiresPushedAuthorization),
-    #(!metadata.requires_signed_request_object, RequiresRequestObjects),
-    #(https_uri(metadata.authorization_endpoint), InsecureAuthorizationEndpoint),
     #(
-      option.map(metadata.end_session_endpoint, https_uri)
+      AnyClient,
+      assertion_algorithms == []
+        || list.any(assertion_algorithms, list.contains(
+        metadata.auth_signing_algorithms,
+        _,
+      )),
+      NoCommonAssertionAlgorithm,
+    ),
+    #(LoginOnly, !metadata.requires_par, RequiresPushedAuthorization),
+    #(
+      LoginOnly,
+      !metadata.requires_signed_request_object,
+      RequiresRequestObjects,
+    ),
+    #(
+      LoginOnly,
+      secure.https_uri(metadata.authorization_endpoint),
+      InsecureAuthorizationEndpoint,
+    ),
+    #(
+      LoginOnly,
+      option.map(metadata.end_session_endpoint, secure.https_uri)
         |> option.unwrap(True),
       InsecureEndSessionEndpoint,
     ),
+    #(AnyClient, option.is_some(metadata.token_endpoint), MissingTokenEndpoint),
   ]
-  let checks = case settings.mode {
-    settings.RelyingParty ->
-      list.append(login_checks, client_checks)
-      |> list.sort(fn(a, b) { int.compare(check_order(a.1), check_order(b.1)) })
-    settings.ServiceClient -> client_checks
-    settings.ResourceServer -> []
-  }
   list.filter_map(checks, fn(check) {
-    case check.0 {
-      True -> Error(Nil)
-      False -> Ok(check.1)
+    let #(scope, met, problem) = check
+    let applies = case settings.mode, scope {
+      settings.RelyingParty, _ | settings.ServiceClient, AnyClient -> True
+      _, _ -> False
+    }
+    case applies && !met {
+      True -> Ok(problem)
+      False -> Error(Nil)
     }
   })
 }
 
-fn check_order(problem: Incompatibility) -> Int {
-  case problem {
-    NoS256 -> 0
-    AuthorizationCodeGrantUnsupported -> 1
-    ResponseModeUnsupported -> 2
-    AuthenticationMethodUnsupported -> 3
-    NoCommonSigningAlgorithm -> 4
-    NoCommonAssertionAlgorithm -> 5
-    RequiresPushedAuthorization -> 6
-    RequiresRequestObjects -> 7
-    InsecureAuthorizationEndpoint -> 8
-    InsecureEndSessionEndpoint -> 9
-    MissingTokenEndpoint -> 10
-  }
-}
-
-fn https_uri(value: String) -> Bool {
-  case uri.parse(value) {
-    Ok(uri.Uri(scheme: Some("https"), host: Some(host), fragment: None, ..)) ->
-      host != ""
-    _ -> False
-  }
+/// Which clients a metadata check concerns; a resource server has none.
+type CheckScope {
+  LoginOnly
+  AnyClient
 }
 
 fn response_mode_name(mode: settings.ResponseMode) -> String {
@@ -924,7 +914,7 @@ pub fn begin_login(
       verifier:,
       redirect_uri:,
       scopes:,
-      max_age: option.map(options.max_age, whole_seconds),
+      max_age: option.map(options.max_age, secure.whole_seconds),
       issuer: client.settings.issuer,
       client_id: client.settings.client_id,
       expires_at: client.settings.clock() + lifetime,
@@ -969,11 +959,6 @@ fn login_redirect_uri(
         False -> Error(RedirectUriNotAllowed)
       }
   }
-}
-
-fn whole_seconds(value: Duration) -> Int {
-  let #(seconds, _) = duration.to_seconds_and_nanoseconds(value)
-  seconds
 }
 
 fn login_extension(
@@ -1047,7 +1032,7 @@ fn login_extension(
     |> list.unique
     |> string.join(" ")
   let max_age = case options.max_age {
-    Some(age) -> int.to_string(whole_seconds(age))
+    Some(age) -> int.to_string(secure.whole_seconds(age))
     None -> ""
   }
   [#("prompt", prompt), #("max_age", max_age), ..values]
@@ -1868,8 +1853,6 @@ pub fn login_error_action(error: LoginError) -> Action {
     LoginProviderUnavailable(failure) -> failure_action(failure)
     CallbackMalformed(_) | CallbackRejected(_) -> RejectRequest
     LoginExpired -> Reauthenticate
-    ProviderDenied(TemporarilyUnavailable) | ProviderDenied(ServerError) ->
-      Reauthenticate
     ProviderDenied(_) -> Reauthenticate
     ProviderUnavailableBeforeExchange(_) -> Reauthenticate
     ExchangeRejected(InvalidClient) | ExchangeRejected(UnauthorizedClient) ->
@@ -2315,7 +2298,7 @@ const min_claims_age_seconds = 60
 /// configuration key: the application states it on every authorization
 /// read, and may use different bounds for different routes.
 pub fn claims_age(client: Client, bound: Duration) -> Result(ClaimsAge, Nil) {
-  let seconds = whole_seconds(bound)
+  let seconds = secure.whole_seconds(bound)
   case
     seconds >= min_claims_age_seconds
     && seconds > client.settings.clock_tolerance_seconds
@@ -3484,10 +3467,9 @@ pub fn logout(
       }
     None -> Ok(Nil)
   })
-  use _ <- result.try(case session.provider == client.provider {
-    True -> Ok(Nil)
-    False -> Error(LogoutSession(SessionForeign))
-  })
+  use _ <- result.try(
+    same_provider(client, session) |> result.map_error(LogoutSession),
+  )
   // Removal is by reference, not revision: a refresh that raced this logout
   // must not keep the session alive. The removed snapshot carries the
   // latest tokens for revocation and the hint.

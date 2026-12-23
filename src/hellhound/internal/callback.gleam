@@ -12,6 +12,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/uri
+import hellhound/internal/secure
 
 pub const max_input_bytes = 16_384
 
@@ -51,7 +52,7 @@ pub fn parse(input: String) -> Result(Parsed, Malformed) {
       Ok(CodeResponse(state:, code:, issuer:))
     }
     Error(_), Ok(error) -> {
-      use <- guard(error == "" || !nqschar(error), InvalidParameterValue)
+      use <- guard(!valid_error(error), InvalidParameterValue)
       Ok(ErrorResponse(state:, error:, issuer:))
     }
     Error(_), Error(_) -> Error(MissingCode)
@@ -159,22 +160,12 @@ fn optional(
 fn vschar(value: String) -> Bool {
   let bytes = bit_array.from_string(value)
   bit_array.byte_size(bytes) <= max_value_bytes
-  && all_bytes(bytes, fn(b) { b >= 0x20 && b <= 0x7E })
+  && secure.all_bytes(bytes, fn(b) { b >= 0x20 && b <= 0x7E })
 }
 
-/// RFC 6749 Appendix A NQSCHAR (%x21 / %x23-5B / %x5D-7E) for `error`.
-fn nqschar(value: String) -> Bool {
-  let bytes = bit_array.from_string(value)
-  bit_array.byte_size(bytes) <= 256
-  && all_bytes(bytes, fn(b) {
-    b == 0x21 || { b >= 0x23 && b <= 0x5B } || { b >= 0x5D && b <= 0x7E }
-  })
-}
-
-fn all_bytes(bytes: BitArray, check: fn(Int) -> Bool) -> Bool {
-  case bytes {
-    <<>> -> True
-    <<b, rest:bytes>> -> check(b) && all_bytes(rest, check)
-    _ -> False
-  }
+/// RFC 6749 §4.1.2.1: `error` uses the characters of a scope token
+/// (NQSCHAR without the space).
+fn valid_error(value: String) -> Bool {
+  bit_array.byte_size(bit_array.from_string(value)) <= 256
+  && secure.valid_scope(value)
 }

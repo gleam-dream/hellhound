@@ -476,7 +476,7 @@ pub fn with_access_token_ttl(
   options: ProviderOptions,
   ttl: Duration,
 ) -> ProviderOptions {
-  ProviderOptions(..options, access_token_ttl: whole_seconds(ttl))
+  ProviderOptions(..options, access_token_ttl: secure.whole_seconds(ttl))
 }
 
 /// `aud` of access tokens issued by the token endpoint. Default: the client
@@ -504,11 +504,6 @@ pub fn with_refresh_answer(
   answer: RefreshAnswer,
 ) -> ProviderOptions {
   ProviderOptions(..options, refresh_answer: answer)
-}
-
-fn whole_seconds(value: Duration) -> Int {
-  let #(seconds, _) = duration.to_seconds_and_nanoseconds(value)
-  seconds
 }
 
 // ===========================================================================
@@ -930,7 +925,7 @@ pub fn set_refresh_answer(provider: Provider, answer: RefreshAnswer) -> Nil {
 /// carry `iat` (and `auth_time`) shifted by `skew`.
 pub fn set_clock_skew(provider: Provider, skew: Duration) -> Nil {
   transact(provider.state, fn(s) {
-    #(State(..s, skew: whole_seconds(skew)), Nil)
+    #(State(..s, skew: secure.whole_seconds(skew)), Nil)
   })
 }
 
@@ -1305,7 +1300,7 @@ pub fn with_scopes(spec: TokenSpec, scopes: List(String)) -> TokenSpec {
 
 /// Lifetime from now; a negative value mints an expired token.
 pub fn with_ttl(spec: TokenSpec, ttl: Duration) -> TokenSpec {
-  TokenSpec(..spec, ttl: whole_seconds(ttl))
+  TokenSpec(..spec, ttl: secure.whole_seconds(ttl))
 }
 
 /// Claim another issuer.

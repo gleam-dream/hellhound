@@ -22,7 +22,6 @@
 
 import exception
 import gleam/bit_array
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process
 import gleam/http
 import gleam/http/request as http_request
@@ -34,6 +33,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/uri
+import hellhound/internal/secure
 import hellhound/telemetry
 import http_gun
 import http_gun/body
@@ -164,7 +164,7 @@ pub fn pool_child(
 // Entry point
 
 pub fn send(policy: Policy, request: Request) -> Result(Response, Failure) {
-  let start = monotonic_ms()
+  let start = secure.monotonic_ms()
   let result = case exception.rescue(fn() { run(policy, request) }) {
     Ok(result) -> result
     // An unexpected exception cannot prove that nothing was sent.
@@ -489,7 +489,7 @@ fn observe(
   }
   sinal.emit(
     telemetry.http_request(),
-    telemetry.HttpMeasurements(duration_ms: monotonic_ms() - start),
+    telemetry.HttpMeasurements(duration_ms: secure.monotonic_ms() - start),
     telemetry.HttpRequest(
       method:,
       host:,
@@ -541,15 +541,4 @@ pub fn class_name(class: Class) -> String {
     UnsupportedContentEncoding -> "unsupported_content_encoding"
     InternalError -> "internal_error"
   }
-}
-
-// ---------------------------------------------------------------------------
-// OTP bindings
-
-@external(erlang, "erlang", "monotonic_time")
-fn monotonic_time(unit: Atom) -> Int
-
-/// Monotonic milliseconds, for deadlines.
-pub fn monotonic_ms() -> Int {
-  monotonic_time(atom.create("millisecond"))
 }

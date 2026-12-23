@@ -250,9 +250,6 @@ pub fn service_client(
   authentication authentication: ClientAuthentication,
 ) -> Config {
   base(settings.ServiceClient, issuer, client_id, authentication)
-  |> fn(s) {
-    Settings(..s, service_without_credentials: authentication == PublicClient)
-  }
 }
 
 /// A resource server that only validates access tokens locally
@@ -276,7 +273,6 @@ fn base(
     redirect_uri: "",
     allowed_redirect_uris: [],
     authentication: to_authentication(authentication),
-    service_without_credentials: False,
     scopes: [],
     signing_algorithms: ["RS256", "PS256", "ES256", "EdDSA"],
     response_mode: settings.Query,
@@ -428,7 +424,7 @@ pub fn with_login_timeout(config: Config, timeout: Duration) -> Config {
 /// How long a pending login waits for its callback. Between 1 s and 1 day;
 /// default 10 minutes.
 pub fn with_login_lifetime(config: Config, lifetime: Duration) -> Config {
-  Settings(..config, login_lifetime_seconds: whole_seconds(lifetime))
+  Settings(..config, login_lifetime_seconds: secure.whole_seconds(lifetime))
 }
 
 /// How long a session lasts in custody: `absolute` after login at most, and
@@ -443,21 +439,21 @@ pub fn with_session_lifetime(
 ) -> Config {
   Settings(
     ..config,
-    session_absolute_seconds: whole_seconds(absolute),
-    session_idle_seconds: whole_seconds(idle),
+    session_absolute_seconds: secure.whole_seconds(absolute),
+    session_idle_seconds: secure.whole_seconds(idle),
   )
 }
 
 /// How far a provider's clock may run ahead of this node for `iat`, `nbf`
 /// and `auth_time`; `exp` never gets tolerance. Default 5 s, at most 300 s.
 pub fn with_clock_tolerance(config: Config, tolerance: Duration) -> Config {
-  Settings(..config, clock_tolerance_seconds: whole_seconds(tolerance))
+  Settings(..config, clock_tolerance_seconds: secure.whole_seconds(tolerance))
 }
 
 /// `hellhound.access_token` refreshes a token that expires within this margin.
 /// Between 0 and 1 hour; default 30 s.
 pub fn with_refresh_margin(config: Config, margin: Duration) -> Config {
-  Settings(..config, refresh_margin_seconds: whole_seconds(margin))
+  Settings(..config, refresh_margin_seconds: secure.whole_seconds(margin))
 }
 
 /// How long a request waits for another request's refresh of the same
@@ -507,11 +503,6 @@ pub fn with_previous_sealing_keys(
     ..config,
     previous_sealing_keys: list.map(keys, fn(key) { redacted.new(key.reveal()) }),
   )
-}
-
-fn whole_seconds(value: Duration) -> Int {
-  let #(seconds, _) = duration.to_seconds_and_nanoseconds(value)
-  seconds
 }
 
 // ---------------------------------------------------------------------------
@@ -620,7 +611,10 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
       !config.assume_s256 || settings.confidential(config),
       UnadvertisedPkceRequiresConfidentialClient,
     ),
-    check(!config.service_without_credentials, ServiceClientNeedsCredentials),
+    check(
+      config.mode != settings.ServiceClient || settings.confidential(config),
+      ServiceClientNeedsCredentials,
+    ),
     check(
       case config.authentication {
         settings.SharedSecret(secret:, ..) -> redacted.reveal(secret) != ""
@@ -784,7 +778,8 @@ fn valid_host(host: String) -> Bool {
   host != "" && !string.contains(host, "/") && !string.contains(host, ":")
 }
 
-fn algorithm_name(algorithm: SigningAlgorithm) -> String {
+@internal
+pub fn algorithm_name(algorithm: SigningAlgorithm) -> String {
   case algorithm {
     Rs256 -> "RS256"
     Rs384 -> "RS384"

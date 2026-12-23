@@ -19,7 +19,7 @@
 ////   kryptos refuses to parse any certificate with a critical extension it
 ////   does not know (`UnrecognizedCriticalExtension`), and RFC 5280 requires
 ////   name constraints to be critical.
-//// - `pem_decode` and `pem_encode` read and write the certificate PEM.
+//// - `pem_encode` writes the certificate PEM.
 ////   kryptos exposes certificate PEM only through `certificate.from_pem` and
 ////   `to_pem`, which need a certificate it can parse or build.
 ////
@@ -50,6 +50,7 @@ import gleam/time/calendar
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 import hellhound/internal/secure
+import hellhound/internal/trust
 import kryptos/ec
 import simplifile
 
@@ -338,10 +339,10 @@ fn load(certificate: String, key: String) -> Result(Root, AnchorError) {
   use key_pem <- result.try(
     simplifile.read(key) |> result.replace_error(AnchorUnreadable(key)),
   )
-  use der <- result.try(
-    decode_certificate(certificate_pem)
-    |> result.replace_error(AnchorCorrupt(certificate)),
-  )
+  use der <- result.try(case trust.pem_certificates(certificate_pem) {
+    Ok([der]) -> Ok(der)
+    _ -> Error(AnchorCorrupt(certificate))
+  })
   use #(private, _) <- result.try(
     ec.from_pem(key_pem) |> result.replace_error(AnchorCorrupt(key)),
   )
@@ -352,26 +353,6 @@ fn load(certificate: String, key: String) -> Result(Root, AnchorError) {
   use <- bool.guard(profile != Ok(True), Error(AnchorMismatch))
   use <- bool.guard(!is_current(der), Error(AnchorExpired))
   Ok(Root(der:, key: private))
-}
-
-/// The PEM holds exactly one certificate that OTP can decode.
-fn decode_certificate(pem: String) -> Result(BitArray, Nil) {
-  let entries =
-    exception.rescue(fn() { pem_decode(pem) })
-    |> result.replace_error(Nil)
-  use entries <- result.try(entries)
-  case entries {
-    [#(kind, der, _)] ->
-      case kind == certificate_atom() {
-        False -> Error(Nil)
-        True ->
-          case exception.rescue(fn() { decode_cert(der, otp()) }) {
-            Ok(_) -> Ok(der)
-            Error(_) -> Error(Nil)
-          }
-      }
-    _ -> Error(Nil)
-  }
 }
 
 /// The key's private scalar derives the root's public key, and the root has
@@ -743,9 +724,6 @@ fn decode_cert(der: BitArray, form: Atom) -> Dynamic
 
 @external(erlang, "public_key", "pkix_verify")
 fn verify(der: BitArray, key: ec.PublicKey) -> Bool
-
-@external(erlang, "public_key", "pem_decode")
-fn pem_decode(pem: String) -> List(#(Atom, BitArray, Dynamic))
 
 @external(erlang, "public_key", "pem_encode")
 fn pem_encode(entries: List(#(Atom, BitArray, Atom))) -> String

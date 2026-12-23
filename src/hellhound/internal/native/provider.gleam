@@ -40,6 +40,7 @@ import hellhound/internal/call
 import hellhound/internal/key_policy
 import hellhound/internal/native/provider_fetch.{type Background}
 import hellhound/internal/protocol.{type Failure, type Metadata}
+import hellhound/internal/secure
 import hellhound/internal/transport
 
 pub type Discovered {
@@ -169,14 +170,14 @@ pub fn discover(
 /// Rediscovery outside `hellhound.start` (background discovery, reload): two
 /// request timeouts.
 fn background_deadline(policy: transport.Policy) -> Int {
-  transport.monotonic_ms() + 2 * policy.timeout_ms
+  secure.monotonic_ms() + 2 * policy.timeout_ms
 }
 
 fn within_deadline(
   policy: transport.Policy,
   deadline: Int,
 ) -> Result(transport.Policy, Failure) {
-  case deadline - transport.monotonic_ms() {
+  case deadline - secure.monotonic_ms() {
     remaining if remaining <= 0 ->
       Error(protocol.Transport(sent: False, class: "timeout"))
     remaining ->

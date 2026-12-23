@@ -9,6 +9,7 @@ import gleam/erlang/atom
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import gleam/time/duration.{type Duration}
 import gleam/time/timestamp
 import gleam/uri
 
@@ -65,22 +66,10 @@ fn monotonic_time(unit: atom.Atom) -> Int
 /// RFC 6749 §3.3: scope-token = 1*( %x21 / %x23-5B / %x5D-7E ). Case is
 /// preserved.
 pub fn valid_scope(scope: String) -> Bool {
-  let bytes = bit_array.from_string(scope)
-  bit_array.byte_size(bytes) > 0 && scope_bytes_valid(bytes)
-}
-
-fn scope_bytes_valid(bytes: BitArray) -> Bool {
-  case bytes {
-    <<>> -> True
-    <<byte, rest:bytes>> ->
-      {
-        byte == 0x21
-        || { byte >= 0x23 && byte <= 0x5B }
-        || { byte >= 0x5D && byte <= 0x7E }
-      }
-      && scope_bytes_valid(rest)
-    _ -> False
-  }
+  scope != ""
+  && all_bytes(bit_array.from_string(scope), fn(b) {
+    b == 0x21 || { b >= 0x23 && b <= 0x5B } || { b >= 0x5D && b <= 0x7E }
+  })
 }
 
 /// Redirect URIs must be absolute, fragment-free and `https`, except `http`
@@ -105,6 +94,15 @@ pub fn valid_redirect_uri(redirect: String) -> Bool {
   }
 }
 
+/// An absolute `https` address with a host and no fragment.
+pub fn https_uri(value: String) -> Bool {
+  case uri.parse(value) {
+    Ok(uri.Uri(scheme: Some("https"), host: Some(host), fragment: None, ..)) ->
+      host != ""
+    _ -> False
+  }
+}
+
 /// Every byte is printable ASCII or above (no control characters).
 pub fn printable(value: String) -> Bool {
   value
@@ -125,7 +123,7 @@ pub fn base64url_only(value: String) -> Bool {
   })
 }
 
-fn all_bytes(bytes: BitArray, check: fn(Int) -> Bool) -> Bool {
+pub fn all_bytes(bytes: BitArray, check: fn(Int) -> Bool) -> Bool {
   case bytes {
     <<>> -> True
     <<b, rest:bytes>> -> check(b) && all_bytes(rest, check)
@@ -136,4 +134,10 @@ fn all_bytes(bytes: BitArray, check: fn(Int) -> Bool) -> Bool {
 /// Monotonic milliseconds, for deadlines.
 pub fn monotonic_ms() -> Int {
   monotonic_time(atom.create("millisecond"))
+}
+
+/// A duration in seconds, without its fraction.
+pub fn whole_seconds(value: Duration) -> Int {
+  let #(seconds, _) = duration.to_seconds_and_nanoseconds(value)
+  seconds
 }
