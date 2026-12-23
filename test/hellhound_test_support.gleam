@@ -102,6 +102,9 @@ pub type ProviderVariant {
   InsecureEndSession
   RequiresPar
   NoEndSession
+  WithRevocation
+  /// Its revocation endpoint is not HTTPS, which Hellhound never uses.
+  WithInsecureRevocation
   WrongIssuer
   NoIssParameter
   Hs256Only
@@ -120,6 +123,10 @@ pub fn provider_issuer(provider: Provider) -> String
 
 @external(erlang, "hellhound_test_provider", "issue_code")
 pub fn issue_code(provider: Provider, code: String, nonce: String) -> Nil
+
+/// Every token that a revocation request named.
+@external(erlang, "hellhound_test_provider", "revoked_tokens")
+pub fn revoked_tokens(provider: Provider) -> List(String)
 
 @external(erlang, "hellhound_test_provider", "token_requests")
 pub fn token_requests(provider: Provider) -> Int
@@ -141,6 +148,8 @@ pub type ScriptKey {
   Code(String)
   Refresh(String)
   Userinfo
+  /// The next revocation request.
+  Revocation
 }
 
 pub type Behaviour {

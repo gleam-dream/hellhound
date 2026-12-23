@@ -14,6 +14,8 @@ import hellhound/testing
 /// Which calls answer `StoreUnavailable` without acting.
 pub type Outage {
   ReadsFail
+  /// Say that a read has begun, and never answer it.
+  ReadsHang(began: Subject(Nil))
   WritesFail
 }
 
@@ -85,6 +87,11 @@ fn faulty(inner: Store) -> #(Store, Control) {
       get: fn(key) {
         case process.call(control, 1000, Read).outage {
           Some(#(0, ReadsFail)) -> Error(store.StoreUnavailable)
+          Some(#(0, ReadsHang(began))) -> {
+            process.send(began, Nil)
+            process.sleep_forever()
+            Error(store.StoreUnavailable)
+          }
           _ -> store.get(inner, key)
         }
       },

@@ -12,18 +12,18 @@ import gleam/time/duration
 import hellhound
 import hellhound/config
 import hellhound/internal/custody
+import hellhound/internal/refresher
 import hellhound/testing
 import hellhound_login_test.{authorize, logged_in, settings, start}
 import hellhound_store_support as faults
+import hellhound_stored_tokens
 import hellhound_test_support as support
 
 fn tokens_of(
   client: hellhound.Client,
   session: hellhound.Session,
 ) -> List(String) {
-  let assert Ok(snapshot) =
-    custody.get(client.custody, hellhound.session_reference(session))
-  let tokens = snapshot.entry.tokens
+  let tokens = hellhound_stored_tokens.of(client, session)
   [
     tokens.access_token,
     ..option.values([tokens.refresh_token, tokens.id_token])
@@ -86,22 +86,6 @@ fn durable(provider: support.Provider) -> #(hellhound.Client, faults.Control) {
       |> config.with_sealing_key(faults.sealing_key()),
     )
   #(client, control)
-}
-
-pub fn recovery_values_do_not_inspect_tokens_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(client, control) = durable(provider)
-  let session = logged_in(provider, client)
-  faults.lose_ack_of(control, 2)
-  let assert Error(hellhound.RefreshUnconfirmed(recovery) as error) =
-    hellhound.refresh(client, session)
-  let assert Ok(refreshed) = hellhound.recover_refresh(client, recovery)
-  assert_hidden(#(recovery, error), [
-    hellhound.session_reference(session),
-    ..tokens_of(client, refreshed.session)
-  ])
-  hellhound.stop(client)
-  support.provider_stop(provider)
 }
 
 pub fn installation_recovery_does_not_inspect_tokens_test() {
@@ -199,9 +183,8 @@ pub fn logout_redirect_does_not_inspect_the_id_token_test() {
   let assert Ok(callback) =
     testing.authorize(provider, redirect, subject: "ada")
   let assert Ok(session) = hellhound.complete_login(client, callback)
-  let assert Ok(snapshot) =
-    custody.get(client.custody, hellhound.session_reference(session))
-  let assert option.Some(id_token) = snapshot.entry.tokens.id_token
+  let assert option.Some(id_token) =
+    hellhound_stored_tokens.of(client, session).id_token
   let assert Ok(
     hellhound.LoggedOut(
       provider_logout: hellhound.RedirectToProvider(logout),
@@ -216,4 +199,86 @@ pub fn logout_redirect_does_not_inspect_the_id_token_test() {
     == Ok(hellhound.logout_url(logout))
   hellhound.stop(client)
   testing.stop_provider(provider)
+}
+
+/// The values that go between custody, the refresh process and the client.
+pub fn custody_values_do_not_inspect_secrets_test() {
+  let provider = support.provider_start(support.Standard)
+  support.set_claims(provider, dict.from_list([#("name", "SENTINEL-CLAIM")]))
+  let client = start(settings(provider))
+  let session = logged_in(provider, client)
+  let reference = hellhound.session_reference(session)
+  let assert Ok(alive) = custody.get(client.custody, reference)
+  let found = custody.token(client.custody, reference, custody.NewerThan(0))
+  let assert Ok(custody.Usable(_)) = found
+  let ticket = custody.ticket(alive)
+  let reserved =
+    custody.reserve(
+      client.custody,
+      ticket,
+      client.provider,
+      custody.hold(client.custody, 1000),
+    )
+  let assert custody.Reserved(dispatch) = reserved
+  let fresh =
+    custody.fresh(
+      access_token: "SENTINEL-ACCESS",
+      token_type: "Bearer",
+      expires_at: option.None,
+      refresh_token: option.Some("SENTINEL-REFRESH"),
+      id_token: option.Some("SENTINEL-ID"),
+      scopes: [],
+    )
+  let brought =
+    custody.brought(
+      option.Some("SENTINEL-REFRESH"),
+      sent: dispatch.refresh_token,
+      lifetime_stated: True,
+    )
+  let called =
+    refresher.Accepted(tokens: fresh, claims: refresher.ClaimsKept, brought:)
+  let reported =
+    custody.report(client.custody, dispatch, custody.Refreshed(fresh))
+  let assert custody.Recorded(_) = reported
+  let secrets = [
+    "SENTINEL-ACCESS",
+    "SENTINEL-REFRESH",
+    "SENTINEL-ID",
+    "SENTINEL-CLAIM",
+    reference,
+    ..tokens_of(client, session)
+  ]
+  assert_hidden(alive, secrets)
+  assert_hidden(found, secrets)
+  assert_hidden(ticket, secrets)
+  assert_hidden(reserved, secrets)
+  assert_hidden(called, secrets)
+  assert_hidden(reported, secrets)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// What the other session functions return.
+pub fn identity_reads_do_not_inspect_secrets_test() {
+  let provider = support.provider_start(support.Standard)
+  support.set_claims(provider, dict.from_list([#("name", "SENTINEL-CLAIM")]))
+  let #(client, _) = durable(provider)
+  let session = logged_in(provider, client)
+  let assert Ok(info) = hellhound.userinfo(client, session)
+  let assert Ok(age) = hellhound.claims_age(client, duration.minutes(30))
+  let assert Ok(current) = hellhound.current_identity(client, session, age)
+  let secrets = [
+    "SENTINEL-CLAIM",
+    hellhound.session_reference(session),
+    ..tokens_of(client, session)
+  ]
+  assert_hidden(info, secrets)
+  assert_hidden(current, secrets)
+  let assert Ok(key) =
+    config.sealing_key(<<"SENTINEL-SEALING-KEY-0123456789A":utf8>>)
+  assert_hidden(#(key, config.with_sealing_key(settings(provider), key)), [
+    "SENTINEL-SEALING-KEY",
+  ])
+  hellhound.stop(client)
+  support.provider_stop(provider)
 }

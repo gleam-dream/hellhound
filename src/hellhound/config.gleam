@@ -67,6 +67,7 @@ import hellhound/internal/settings.{type Settings, Settings}
 import hellhound/internal/signing_key
 import hellhound/internal/trust
 import hellhound/store.{type Store}
+import http_gun/destination
 
 /// A Hellhound configuration. Build it with `new`, `service_client` or
 /// `resource_server` and the `with_*` setters.
@@ -385,13 +386,19 @@ pub fn with_destinations(config: Config, policy: DestinationPolicy) -> Config {
   })
 }
 
-/// Provider requests may reach only these host names (case-insensitive).
+/// Provider requests may reach only these hosts (case-insensitive). An entry
+/// is `"host"`, for every port, or `"host:port"`, for one; write an IPv6
+/// address with a port as `"[::1]:8443"`. Wildcards are not supported. HTTP
+/// Gun's `destination.only_hosts` owns the rule; `hellhound.new` reports an
+/// entry it does not accept as `InvalidAllowedHost`.
 pub fn with_allowed_hosts(config: Config, hosts: List(String)) -> Config {
   Settings(..config, allowed_hosts: Some(list.map(hosts, string.lowercase)))
 }
 
 /// Deadline for one provider request, including connection setup. Between
-/// 1 ms and 5 minutes; default 10 s.
+/// 1 ms and 5 minutes; default 10 s. Inside a refresh a token request has at
+/// most 30 s, and a key fetch or a revocation 10 s. If the provider takes
+/// longer, the user must sign in again.
 pub fn with_request_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, request_timeout_ms: duration.to_milliseconds(timeout))
 }
@@ -409,7 +416,8 @@ pub fn with_startup_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, startup_timeout_ms: duration.to_milliseconds(timeout))
 }
 
-/// Bound on one store call. Between 1 ms and 10 minutes; default 5 s.
+/// Bound on one store call. Between 1 ms and 10 minutes; default 5 s, which is
+/// also the most that a store call inside a refresh gets.
 pub fn with_store_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, store_timeout_ms: duration.to_milliseconds(timeout))
 }
@@ -457,7 +465,7 @@ pub fn with_refresh_margin(config: Config, margin: Duration) -> Config {
 }
 
 /// How long a request waits for another request's refresh of the same
-/// session before answering `RefreshWaitTimedOut`. Between 0 and 1 minute;
+/// session before answering `RefreshInProgress`. Between 0 and 1 minute;
 /// default 5 s.
 pub fn with_refresh_wait(config: Config, wait: Duration) -> Config {
   Settings(..config, refresh_wait_ms: duration.to_milliseconds(wait))
@@ -664,7 +672,11 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
     None -> []
     Some(hosts) ->
       hosts
-      |> list.filter(fn(host) { !valid_host(host) })
+      |> list.filter(fn(host) {
+        destination.only_hosts(destination.default(), [host])
+        |> destination.validate
+        |> result.is_error
+      })
       |> list.map(InvalidAllowedHost)
   }
   case
@@ -785,10 +797,6 @@ fn valid_issuer(issuer: String) -> Bool {
       && !string.contains(issuer, "?")
     _ -> False
   }
-}
-
-fn valid_host(host: String) -> Bool {
-  host != "" && !string.contains(host, "/") && !string.contains(host, ":")
 }
 
 @internal

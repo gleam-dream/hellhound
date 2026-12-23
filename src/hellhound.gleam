@@ -71,7 +71,9 @@ import hellhound/internal/native/client as native
 import hellhound/internal/native/provider
 import hellhound/internal/port
 import hellhound/internal/protocol
+import hellhound/internal/quarantine
 import hellhound/internal/redacted.{type Redacted}
+import hellhound/internal/refresher
 import hellhound/internal/runtime
 import hellhound/internal/sealed
 import hellhound/internal/secure
@@ -143,6 +145,7 @@ pub fn new(config: Config) -> Result(Client, StartError) {
       supervisor: process.new_name("hellhound"),
       provider: process.new_name("hellhound_provider"),
       sweeper: process.new_name("hellhound_sweeper"),
+      refresher: process.new_name("hellhound_refresher"),
       memory_custody: case config.custody_store {
         Some(_) -> None
         None -> Some(process.new_name("hellhound_custody"))
@@ -257,8 +260,12 @@ pub fn supervised(client: Client) -> supervision.ChildSpecification(Client) {
   })
 }
 
-/// Request shutdown of the client's processes and wait up to five seconds
-/// for supervisor exit. Any process that holds the client may call it, not
+/// Request shutdown of the client's processes and wait for supervisor exit.
+/// A refresh under way finishes its provider call and saves its tokens, or
+/// revokes them. So the wait can be 56 s with the default timeouts, and at
+/// most 76 s; without a refresh it is short. If the platform kills the program
+/// sooner, the tokens of that refresh can be lost, and its user signs in again.
+/// Any process that holds the client may call it, not
 /// only the one that called `start`; the starting process keeps running.
 /// Returning does not prove shutdown if that wait expires.
 /// Cache exit triggers cancellation of its background fetch independently
@@ -269,7 +276,13 @@ pub fn supervised(client: Client) -> supervision.ChildSpecification(Client) {
 pub fn stop(client: Client) -> Nil {
   case process.named(client.names.supervisor) {
     Error(Nil) -> Nil
-    Ok(pid) -> shut_down(pid, secure.monotonic_ms() + 5000)
+    Ok(pid) ->
+      shut_down(
+        pid,
+        secure.monotonic_ms()
+          + refresher.finish_ms(refresh_steps(client.settings))
+          + 5000,
+      )
   }
 }
 
@@ -382,6 +395,11 @@ fn start_tree(
         sweeper.start(names.sweeper, client.custody.port, settings.clock)
       }),
     )
+    // Last, so it stops first, while the pool still runs.
+    |> supervisor.add(refresher.supervised(
+      names.refresher,
+      refresh_steps(settings),
+    ))
   case supervisor.start(builder) {
     Error(_) -> Error(ProcessStartFailed)
     Ok(actor.Started(pid:, ..)) ->
@@ -624,8 +642,8 @@ pub type Action {
   Reauthenticate
   /// Nothing was decided; the same operation may be tried again later.
   RetryLater
-  /// Pass the carried recovery value to `recover_custody` or
-  /// `recover_refresh`; neither contacts the provider again.
+  /// Pass the carried recovery value to `recover_custody`, which does not
+  /// contact the provider again.
   Recover
   /// A configuration or provider-compatibility problem an operator must fix.
   FixConfiguration
@@ -1532,7 +1550,7 @@ fn accept_identity(
   })
   // The verified payload, exactly as signed, is what custody seals.
   use claims_json <- result.try(
-    payload_text(id_token.token) |> result.replace_error(MalformedIdToken),
+    id_token.payload |> result.replace_error(MalformedIdToken),
   )
   Ok(#(
     VerifiedIdentity(
@@ -1543,14 +1561,6 @@ fn accept_identity(
     ),
     custody.Identity(issuer:, subject:, claims: claims_json),
   ))
-}
-
-fn payload_text(token: String) -> Result(String, Nil) {
-  case string.split(token, ".") {
-    [_, payload, _] ->
-      bit_array.base64_url_decode(payload) |> result.try(bit_array.to_string)
-    _ -> Error(Nil)
-  }
 }
 
 // ===========================================================================
@@ -1669,11 +1679,10 @@ fn identity_from(
 /// the stored ID token, which publication replaces only with a verified
 /// token of the same issuer and subject. A record without a readable stored
 /// ID token reads the login claims.
-fn identity_of(entry: custody.Entry) -> Result(VerifiedIdentity, SessionError) {
-  use login <- result.map(identity_from(entry.identity))
+fn identity_of(alive: custody.Alive) -> Result(VerifiedIdentity, SessionError) {
+  use login <- result.map(identity_from(custody.identity(alive)))
   let current =
-    option.to_result(entry.tokens.id_token, Nil)
-    |> result.try(payload_text)
+    custody.current_claims(alive)
     |> result.try(fn(text) {
       json.parse(text, decode.dynamic) |> result.replace_error(Nil)
     })
@@ -1742,21 +1751,6 @@ fn install(
   remaining: fn() -> Int,
 ) -> Result(Session, LoginError) {
   let now = client.settings.clock()
-  let tokens =
-    custody.Tokens(
-      access_token: response.access_token,
-      token_type: response.token_type,
-      expires_at: option.map(response.expires_in, fn(s) { now + s }),
-      refresh_token: response.refresh_token,
-      id_token: option.map(response.id_token, fn(t) { t.token }),
-      // RFC 6749 §5.1: `scope` is optional in the response "if identical to
-      // the scope requested by the client", so an absent scope means the
-      // requested one, not no scope.
-      scopes: case response.scopes {
-        [] -> material.scopes
-        stated -> stated
-      },
-    )
   let command =
     custody.Install(
       reference: custody.new_reference(client.custody),
@@ -1771,7 +1765,11 @@ fn install(
           "auth_time",
         ),
       ),
-      tokens:,
+      tokens: response.tokens,
+      // RFC 6749 §5.1: `scope` is optional in the response "if identical to
+      // the scope requested by the client", so an absent scope means the
+      // requested one, not no scope.
+      requested_scopes: material.scopes,
     )
   let recovery =
     CustodyRecovery(provider: client.provider, command: redacted.new(command))
@@ -2010,7 +2008,7 @@ pub type SessionError {
   /// The session belongs to another client configuration.
   SessionForeign
   /// The custody store did not answer. When it fails after the provider
-  /// returned new tokens, the error is `RefreshUnconfirmed` instead.
+  /// returned new tokens, the error is `RefreshInProgress` instead.
   SessionStoreUnavailable
   /// The stored session did not open (tampering, or an unknown sealing
   /// key). An operator must act, for example by giving the client the missing
@@ -2035,17 +2033,10 @@ pub type SessionError {
   /// The provider may have rotated the refresh token, so it is never sent
   /// again. Reauthenticate.
   RefreshQuarantined(QuarantineReason)
-  /// Another request's refresh of this session did not settle within the
-  /// refresh wait (default 5 s).
-  RefreshWaitTimedOut
-  /// New tokens were received but custody did not confirm publishing them,
-  /// for example because the store failed. The value may hold the only copy
-  /// of those tokens: keep it and call `recover_refresh` until the store
-  /// answers. The provider is not called again. Dropping the value can
-  /// require a new sign-in, when custody did not store the tokens.
-  RefreshUnconfirmed(RefreshRecovery)
-  /// The refresh recovery belongs to another client configuration.
-  RefreshRecoveryForeign
+  /// A refresh of this session is under way and its result is not stored yet.
+  /// Try again later. After a crash during a refresh this lasts 97 s with the
+  /// default timeouts, and at most 117 s; then the user must sign in again.
+  RefreshInProgress
   /// `current_identity` refreshed the session, and the claims are still not
   /// within the bound. No claims are returned.
   ClaimsNotRenewed(NotRenewedReason)
@@ -2070,7 +2061,8 @@ pub type QuarantineReason {
   ProviderOutcomeUnknown
   /// The provider answered, but the response was not acceptable.
   ResponseRejected(RefreshValidationError)
-  /// The refreshing request's lease ran out before it settled.
+  /// The refresh ended without a recorded outcome, for example because its
+  /// node died.
   RefresherLost
 }
 
@@ -2088,19 +2080,12 @@ pub type RefreshValidationError {
   RefreshResponseMalformed
 }
 
-/// Publication-phase recovery: the exact publication command, with the new
-/// tokens. It cannot authorise another provider call.
-pub opaque type RefreshRecovery {
-  RefreshRecovery(
-    provider: String,
-    command: Redacted(custody.Publish),
-    identity: VerifiedIdentity,
-  )
-}
-
 /// An access token. `string.inspect` shows no token value.
 pub opaque type AccessToken {
-  AccessToken(reveal: fn() -> String, token_type: String)
+  /// Only custody makes one, from what the store has.
+  OfSession(custody.AccessToken)
+  /// From `client_credentials`.
+  OfClient(reveal: fn() -> String, token_type: String)
 }
 
 /// A usable access token for the session, with the session at its current
@@ -2120,20 +2105,26 @@ pub type Access {
 /// The token value, for a client that does not take a gleam_http request.
 /// Treat it as a secret: do not log or persist it.
 pub fn access_token_value(token: AccessToken) -> String {
-  token.reveal()
+  case token {
+    OfSession(token) -> custody.reveal(token)
+    OfClient(reveal:, ..) -> reveal()
+  }
 }
 
 pub fn access_token_type(token: AccessToken) -> String {
-  token.token_type
+  case token {
+    OfSession(token) -> custody.token_type(token)
+    OfClient(token_type:, ..) -> token_type
+  }
 }
 
 /// Set `Authorization: Bearer <token>` on a resource request.
 pub fn authorize(request: Request(a), token: AccessToken) -> Request(a) {
-  request.set_header(request, "authorization", "Bearer " <> token.reveal())
-}
-
-fn new_access_token(value: String, token_type: String) -> AccessToken {
-  AccessToken(reveal: fn() { value }, token_type:)
+  request.set_header(
+    request,
+    "authorization",
+    "Bearer " <> access_token_value(token),
+  )
 }
 
 /// Load a session from its custody reference (the application's session
@@ -2142,26 +2133,49 @@ pub fn restore_session(
   client: Client,
   reference: String,
 ) -> Result(Session, SessionError) {
-  use snapshot <- result.try(load(client, reference))
-  session_of(client, snapshot)
+  use alive <- result.try(load(client, reference))
+  session_of(client, alive)
 }
 
 fn load(
   client: Client,
   reference: String,
-) -> Result(custody.Snapshot, SessionError) {
-  case custody.get(client.custody, reference) {
-    Error(error) -> Error(read_error(error))
-    Ok(snapshot) if snapshot.entry.provider != client.provider ->
-      Error(SessionForeign)
-    Ok(snapshot) -> Ok(snapshot)
+) -> Result(custody.Alive, SessionError) {
+  use alive <- result.try(
+    custody.get(client.custody, reference) |> result.map_error(read_error),
+  )
+  own(client, alive) |> result.replace(alive)
+}
+
+/// Read the session once and get its token, when it is the one wanted.
+fn load_token(
+  client: Client,
+  reference: String,
+  wanted: custody.Wanted,
+) -> Result(custody.Found, SessionError) {
+  use found <- result.try(
+    custody.token(client.custody, reference, wanted)
+    |> result.map_error(read_error),
+  )
+  own(client, case found {
+    custody.Usable(token) -> custody.session(token)
+    custody.NotUsable(alive) -> alive
+  })
+  |> result.replace(found)
+}
+
+fn own(client: Client, alive: custody.Alive) -> Result(Nil, SessionError) {
+  case custody.provider(alive) == client.provider {
+    True -> Ok(Nil)
+    False -> Error(SessionForeign)
   }
 }
 
 fn read_error(error: custody.ReadError) -> SessionError {
   case error {
-    custody.Missing -> SessionNotFound
-    custody.Lost -> SessionLost
+    custody.Gone(custody.Missing) | custody.Gone(custody.TokensKept) ->
+      SessionNotFound
+    custody.Gone(custody.Lost) -> SessionLost
     custody.Unreadable -> SessionRecordUnreadable
     custody.Unavailable -> SessionStoreUnavailable
   }
@@ -2169,33 +2183,35 @@ fn read_error(error: custody.ReadError) -> SessionError {
 
 fn session_of(
   client: Client,
-  snapshot: custody.Snapshot,
+  alive: custody.Alive,
 ) -> Result(Session, SessionError) {
-  use identity <- result.map(identity_of(snapshot.entry))
+  use identity <- result.map(identity_of(alive))
   Session(
     identity:,
-    reference: redacted.new(snapshot.reference),
-    revision: snapshot.entry.revision,
+    reference: redacted.new(custody.reference(alive)),
+    revision: custody.revision(alive),
     provider: client.provider,
   )
 }
 
 fn access_of(
   client: Client,
-  snapshot: custody.Snapshot,
+  token: custody.SessionToken,
 ) -> Result(Access, SessionError) {
-  use session <- result.try(session_of(client, snapshot))
-  let tokens = snapshot.entry.tokens
-  case tokens.access_token {
-    "" -> Error(SessionHasNoAccessToken)
-    value ->
-      Ok(Access(
-        session:,
-        token: new_access_token(value, tokens.token_type),
-        expires_at: option.map(tokens.expires_at, timestamp.from_unix_seconds),
-        scopes: tokens.scopes,
-      ))
-  }
+  use session <- result.try(session_of(client, custody.session(token)))
+  use access_token <- result.map(option.to_result(
+    custody.access_token(token),
+    SessionHasNoAccessToken,
+  ))
+  Access(
+    session:,
+    token: OfSession(access_token),
+    expires_at: option.map(
+      custody.expires_at(token),
+      timestamp.from_unix_seconds,
+    ),
+    scopes: custody.scopes(token),
+  )
 }
 
 /// A usable access token for the session. When the current token expires
@@ -2206,40 +2222,48 @@ fn access_of(
 /// a refresh decides nothing (`RetryLater`) while the current token has not
 /// expired, the current token is returned.
 ///
-/// Handle `RefreshUnconfirmed` here, and from every function that refreshes
-/// (`refresh`, `current_identity`, `userinfo`): when the store fails after
-/// the provider returned new tokens, it is returned even while the current
-/// token has not expired, because the new tokens could otherwise be lost.
+/// When the store fails after the provider returned new tokens, the answer is
+/// `RefreshInProgress`: nobody gets a token that the store does not have.
 pub fn access_token(
   client: Client,
   session: Session,
 ) -> Result(Access, SessionError) {
   use _ <- result.try(same_provider(client, session))
-  use snapshot <- result.try(load(client, redacted.reveal(session.reference)))
-  let now = client.settings.clock()
-  case snapshot.entry.tokens.expires_at {
-    Some(expires_at)
-      if expires_at - now <= client.settings.refresh_margin_seconds
-    -> {
-      let usable = expires_at > now
-      case renew(client, snapshot, usable).result {
-        // A refresh that decided nothing (not sent, store or wait timeout)
-        // leaves the current token in use while it has not expired.
-        Error(error) ->
-          // Checked again with the clock as it is now: the token may have
-          // expired while the refresh ran.
-          case
-            usable
-            && expires_at > client.settings.clock()
-            && session_error_action(error) == RetryLater
-          {
-            True -> access_of(client, snapshot)
-            False -> Error(error)
-          }
-        ok -> ok
+  let wanted = custody.ValidFor(client.settings.refresh_margin_seconds)
+  use found <- result.try(load_token(
+    client,
+    redacted.reveal(session.reference),
+    wanted,
+  ))
+  case found {
+    custody.Usable(token) -> access_of(client, token)
+    custody.NotUsable(alive) ->
+      case renew(client, alive).result {
+        Ok(access) -> Ok(access)
+        Error(error) -> unexpired_token(client, session, error)
       }
-    }
-    _ -> access_of(client, snapshot)
+  }
+}
+
+/// After a refresh that decided nothing, the current token stays in use while
+/// it has not expired. A new read decides that, since the session may have
+/// ended meanwhile.
+fn unexpired_token(
+  client: Client,
+  session: Session,
+  error: SessionError,
+) -> Result(Access, SessionError) {
+  let reference = redacted.reveal(session.reference)
+  let undecided =
+    session_error_action(error) == RetryLater
+    || error == RefreshTokenUnavailable
+  case undecided {
+    False -> Error(error)
+    True ->
+      case load_token(client, reference, custody.ValidFor(0)) {
+        Ok(custody.Usable(token)) -> access_of(client, token)
+        _ -> Error(error)
+      }
   }
 }
 
@@ -2252,10 +2276,14 @@ pub fn refresh(
   session: Session,
 ) -> Result(Access, SessionError) {
   use _ <- result.try(same_provider(client, session))
-  use snapshot <- result.try(load(client, redacted.reveal(session.reference)))
-  case snapshot.entry.revision > session.revision {
-    True -> access_of(client, snapshot)
-    False -> renew(client, snapshot, False).result
+  use found <- result.try(load_token(
+    client,
+    redacted.reveal(session.reference),
+    custody.NewerThan(session.revision),
+  ))
+  case found {
+    custody.Usable(token) -> access_of(client, token)
+    custody.NotUsable(alive) -> renew(client, alive).result
   }
 }
 
@@ -2336,10 +2364,9 @@ pub fn current_issued_at(current: Current) -> Timestamp {
 ///
 /// | Action | Meaning | Errors |
 /// | --- | --- | --- |
-/// | `RetryLater` | Deny this request; keep the session. | not-sent failures, `RefreshRateLimited`, `RefreshNotSent(RenewalPaused)`, store and wait timeouts |
+/// | `RetryLater` | Deny this request; keep the session. | not-sent failures, `RefreshRateLimited`, `RefreshNotSent(RenewalPaused)`, `RefreshInProgress`, store timeouts |
 /// | `Reauthenticate` | Call `logout`, then send the user to sign in. | a quarantined or revoked refresh token, no refresh token, no live session |
 /// | `FixConfiguration` | An operator must act; keep the session. | `ClaimsNotRenewed`, a stored session that did not open, a foreign session |
-/// | `Recover` | Call `recover_refresh`, then `current_identity` again, which renews once more if the recovered refresh carried no ID token. | `RefreshUnconfirmed` |
 ///
 /// Calling `logout` on `Reauthenticate` ends a session that cannot be used
 /// again. On `FixConfiguration` the session is kept: `ClaimsNotRenewed`
@@ -2389,16 +2416,16 @@ fn read_current(
 ) -> #(Result(Current, SessionError), telemetry.ClaimsReadOutcome) {
   let read = {
     use _ <- result.try(same_provider(client, session))
-    use snapshot <- result.try(load(client, redacted.reveal(session.reference)))
-    use held <- result.map(session_of(client, snapshot))
-    #(snapshot, held)
+    use alive <- result.try(load(client, redacted.reveal(session.reference)))
+    use held <- result.map(session_of(client, alive))
+    #(alive, held)
   }
   case read {
     Error(error) -> #(Error(error), telemetry.ClaimsReadFailed)
-    Ok(#(snapshot, held)) ->
+    Ok(#(alive, held)) ->
       case within_claims_age(client, held, claims_age) {
         Ok(current) -> #(Ok(current), telemetry.ClaimsWithinBound)
-        Error(Nil) -> renew_claims(client, snapshot, held, claims_age)
+        Error(Nil) -> renew_claims(client, alive, held, claims_age)
       }
   }
 }
@@ -2407,31 +2434,25 @@ fn read_current(
 /// report to the circuit.
 fn renew_claims(
   client: Client,
-  snapshot: custody.Snapshot,
+  alive: custody.Alive,
   held: Session,
   claims_age: ClaimsAge,
 ) -> #(Result(Current, SessionError), telemetry.ClaimsReadOutcome) {
   let cache = client.backend.provider
   // A probe that never reports is taken as lost once the read could no
   // longer be running.
-  // The renewal waits at most the refresh wait for a reservation, takes it
-  // in at most one transition's store calls (each conflict is read and
-  // written again), and then holds custody's dispatch lease, after which
-  // custody takes the dispatch as lost; a probe still running past that can
-  // only end as RefresherLost.
+  // The renewal waits at most the refresh wait for another refresh, and then
+  // for its own process, which ends with its hold.
   let lease_ms =
     client.settings.refresh_wait_ms
-    + custody.transition_store_calls()
-    * client.settings.store_timeout_ms
-    + lease_seconds(client.settings)
-    * 1000
+    + refresher.longest_wait_ms(refresh_steps(client.settings))
   case provider.admit_renewal(cache, lease_ms) {
     provider.Paused -> #(
       Error(RefreshNotSent(RenewalPaused)),
       telemetry.ClaimsRenewalPaused,
     )
     admission -> {
-      let renewal = renew(client, snapshot, False)
+      let renewal = renew(client, alive)
       let #(result, outcome) = case renewal.result {
         Error(error) -> #(Error(error), telemetry.ClaimsReadFailed)
         Ok(access) ->
@@ -2477,26 +2498,12 @@ fn verdict(
   renewal: Renewal,
   result: Result(Current, SessionError),
 ) -> provider.Verdict {
-  use <- option.lazy_unwrap(renewal.unsettled)
   case renewal.dispatched, result {
-    False, _ -> provider.NothingLearned
-    // The outcome is unknown, or the provider asked this node to slow down.
-    True, Error(RefreshQuarantined(ProviderOutcomeUnknown))
-    | True, Error(RefreshRateLimited)
-    -> provider.Faulted
     // The refresh worked and can never satisfy the bound: the next one
     // would end the same way, so it costs one refresh per window and not
     // one per request.
     True, Error(ClaimsNotRenewed(_)) -> provider.Faulted
-    // The provider was not reached, or this node could not record what it
-    // said.
-    True, Error(RefreshNotSent(_))
-    | True, Error(SessionStoreUnavailable)
-    | True, Error(RefreshQuarantined(RefresherLost))
-    -> provider.NothingLearned
-    // The provider answered: tokens, a refusal, or a response rejected for
-    // this one session.
-    True, _ -> provider.Answered
+    _, _ -> renewal.learned
   }
 }
 
@@ -2540,14 +2547,12 @@ type Renewal {
     /// Whether this attempt held the reservation and called the provider
     /// client, as opposed to waiting, joining or being refused a reservation.
     dispatched: Bool,
-    /// Custody did not confirm the settlement, so `result` reports the store
-    /// or the ended session. What the renewal circuit hears instead: a fault
-    /// of the provider is still the provider's.
-    unsettled: Option(provider.Verdict),
+    /// What the renewal circuit hears about the provider.
+    learned: provider.Verdict,
   )
 }
 
-/// An attempt that held no reservation.
+/// An attempt that did not call the provider.
 fn undispatched(
   result: Result(Access, SessionError),
   outcome: Option(telemetry.RefreshOutcome),
@@ -2557,16 +2562,15 @@ fn undispatched(
     outcome:,
     claims: telemetry.NotReturned,
     dispatched: False,
-    unsettled: None,
+    learned: provider.NothingLearned,
   )
 }
 
-/// Refresh from `snapshot`. `usable`: the current token has not expired, so
-/// it may be returned when no refresh is possible.
-fn renew(client: Client, snapshot: custody.Snapshot, usable: Bool) -> Renewal {
+/// Refresh the session as it was read, unless it was refreshed since.
+fn renew(client: Client, alive: custody.Alive) -> Renewal {
   let started = secure.monotonic_ms()
   let deadline = started + client.settings.refresh_wait_ms
-  let renewal = attempt_refresh(client, snapshot, usable, deadline, 20, False)
+  let renewal = attempt_refresh(client, alive, deadline, 20)
   case renewal.outcome {
     Some(outcome) ->
       sinal.emit(
@@ -2594,251 +2598,337 @@ fn renew(client: Client, snapshot: custody.Snapshot, usable: Bool) -> Renewal {
   renewal
 }
 
-fn lease_seconds(settings: Settings) -> Int {
-  { settings.request_timeout_ms + 2 * settings.store_timeout_ms } / 1000 + 1
+// What one refresh may spend, however long the configured timeouts are. While
+// it runs, nobody else can refresh the session, and after a crash everybody
+// waits for its end. The token request gets the most, because an answer that
+// comes too late signs the user out.
+const longest_token_request_ms = 30_000
+
+const longest_key_fetch_ms = 10_000
+
+const longest_revocation_ms = 10_000
+
+const longest_store_call_ms = 5000
+
+const retry_ms = 30_000
+
+/// The metadata comes from memory. Only an unknown signing key makes the
+/// refresh wait for the provider's keys.
+fn refresh_steps(settings: Settings) -> refresher.Steps {
+  let request = settings.request_timeout_ms
+  let key_fetch = int.min(request, longest_key_fetch_ms) + 1000
+  refresher.Steps(
+    store_ms: 2 * int.min(settings.store_timeout_ms, longest_store_call_ms),
+    call_ms: int.min(request, longest_token_request_ms) + key_fetch,
+    revoke_ms: int.min(request, longest_revocation_ms),
+    retry_ms:,
+  )
 }
 
-/// One reservation attempt; waits and tries again while another request
-/// holds the reservation. Returns the result and the telemetry outcome.
+/// Refresh the session, unless it moved past the revision of `alive`. Waits
+/// while another refresh is under way.
 fn attempt_refresh(
   client: Client,
-  snapshot: custody.Snapshot,
-  usable: Bool,
+  alive: custody.Alive,
   deadline: Int,
   pause: Int,
-  waited: Bool,
 ) -> Renewal {
-  let reference = snapshot.reference
-  let command_id = secure.random_token(24)
-  case
-    custody.reserve(
-      client.custody,
-      reference,
-      client.provider,
-      snapshot.entry.revision,
-      command_id,
-      lease_seconds(client.settings),
-    )
-  {
-    custody.Reserved(dispatch) -> dispatch_refresh(client, dispatch)
+  let ticket = custody.ticket(alive)
+  case custody.free(client.custody, alive) {
+    // A process is started only when the store has shown the token free.
+    Ok(Nil) ->
+      case refresher.run(client.names.refresher, refresh_job(client, ticket)) {
+        Error(refresher.NotRunning) ->
+          undispatched(
+            Error(RefreshNotSent(ProviderNotReady)),
+            Some(telemetry.RefreshNotSent),
+          )
+        Error(refresher.Died) ->
+          undispatched(
+            Error(RefreshInProgress),
+            Some(telemetry.RefreshUnavailable),
+          )
+        Ok(refresher.NotFree(reason)) ->
+          not_free(client, reason, ticket, deadline, pause)
+        Ok(refresher.ReservationFailed(error)) ->
+          undispatched(
+            Error(read_error(error)),
+            Some(telemetry.RefreshUnavailable),
+          )
+        Ok(refresher.Reported(outcome:, reported:)) ->
+          reported_refresh(client, outcome, reported)
+      }
+    Error(reason) -> not_free(client, reason, ticket, deadline, pause)
+  }
+}
+
+fn not_free(
+  client: Client,
+  reason: custody.NotFree,
+  ticket: custody.Ticket,
+  deadline: Int,
+  pause: Int,
+) -> Renewal {
+  case reason {
     custody.Busy ->
       case secure.monotonic_ms() + pause < deadline {
         False ->
           undispatched(
-            Error(RefreshWaitTimedOut),
+            Error(RefreshInProgress),
             Some(telemetry.RefreshWaitTimedOut),
           )
         True -> {
           process.sleep(pause)
-          // Re-read: the winner may have published a new revision.
-          case load(client, reference) {
+          let newer = custody.NewerThan(ticket.revision)
+          case load_token(client, redacted.reveal(ticket.reference), newer) {
             Error(error) -> undispatched(Error(error), None)
-            Ok(current) ->
-              case current.entry.revision > snapshot.entry.revision {
-                True ->
-                  undispatched(
-                    access_of(client, current),
-                    Some(telemetry.RefreshJoined),
-                  )
-                False ->
-                  attempt_refresh(
-                    client,
-                    current,
-                    usable,
-                    deadline,
-                    int.min(pause * 2, 250),
-                    True,
-                  )
-              }
+            Ok(custody.Usable(token)) -> joined(client, token)
+            Ok(custody.NotUsable(alive)) ->
+              attempt_refresh(client, alive, deadline, int.min(pause * 2, 250))
           }
         }
       }
-    custody.Stale(current) ->
-      undispatched(access_of(client, current), case waited {
-        True -> Some(telemetry.RefreshJoined)
-        False -> None
-      })
-    custody.ReservationQuarantined(reason) ->
+    custody.Stale(token) -> joined(client, token)
+    custody.HolderStopped ->
       undispatched(
-        Error(RefreshQuarantined(quarantine_from(reason))),
+        Error(RefreshQuarantined(RefresherLost)),
         Some(telemetry.RefreshQuarantined),
       )
-    custody.ReservationRevoked ->
-      undispatched(Error(RefreshRevoked), Some(telemetry.RefreshRevoked))
-    custody.NoRefreshToken(current) ->
-      case usable {
-        True -> undispatched(access_of(client, current), None)
-        False -> undispatched(Error(RefreshTokenUnavailable), None)
-      }
-    custody.ReservationFailed(error) ->
-      undispatched(Error(read_error(error)), Some(telemetry.RefreshUnavailable))
-    custody.ReservationUnknown ->
-      undispatched(
-        Error(SessionStoreUnavailable),
-        Some(telemetry.RefreshUnavailable),
+    custody.RefreshTokenSpent(why) -> {
+      let #(error, event) = spent(why)
+      undispatched(Error(error), Some(event))
+    }
+    custody.NoRefreshToken -> undispatched(Error(RefreshTokenUnavailable), None)
+  }
+}
+
+/// Another request has refreshed the session.
+fn joined(client: Client, token: custody.SessionToken) -> Renewal {
+  undispatched(access_of(client, token), Some(telemetry.RefreshJoined))
+}
+
+fn spent(why: custody.Why) -> #(SessionError, telemetry.RefreshOutcome) {
+  case why {
+    custody.Refused -> #(RefreshRevoked, telemetry.RefreshRevoked)
+    custody.Uncertain(reason) -> #(
+      RefreshQuarantined(quarantine_from(quarantine.name(reason))),
+      telemetry.RefreshQuarantined,
+    )
+  }
+}
+
+fn refresh_job(
+  client: Client,
+  ticket: custody.Ticket,
+) -> refresher.Job(SessionError) {
+  let steps = refresh_steps(client.settings)
+  let started = secure.monotonic_ms()
+  refresher.Job(
+    custody: custody.Custody(
+      ..client.custody,
+      port: port.within(client.custody.port, longest_store_call_ms),
+    ),
+    ticket:,
+    provider: client.provider,
+    steps:,
+    call: fn(dispatch) { call_provider(client, dispatch) },
+    not_sent: SessionStoreUnavailable,
+    revoke: fn(token) {
+      native.revoke(native.within(client.backend, longest_revocation_ms), token)
+      |> result.map_error(fn(failure) {
+        case failure {
+          protocol.Policy("endpoint_missing") -> refresher.NoRevocationEndpoint
+          // Hellhound does not send this request, now or later.
+          protocol.Policy(_)
+          | protocol.Transport(sent: False, class: "invalid_request")
+          | protocol.Transport(sent: False, class: "invalid_destination")
+          | protocol.Transport(sent: False, class: "insecure_scheme")
+          | protocol.Transport(sent: False, class: "destination_rejected") ->
+            refresher.RevocationRefused
+          // The provider understood the request and will refuse it again.
+          protocol.Endpoint(status:, ..) if status < 500 && status != 429 ->
+            refresher.RevocationRefused
+          _ -> refresher.RevocationFailed
+        }
+      })
+    },
+    ended: fn(end) { report_end(client, started, end) },
+  )
+}
+
+/// Tokens that a refresh could not save are an event of their own: the caller
+/// has its answer before their end is known.
+fn report_end(client: Client, started: Int, end: refresher.End) -> Nil {
+  let outcome = case end {
+    refresher.Settled -> None
+    refresher.RefreshTokenRevoked -> Some(telemetry.UnsavedTokensRevoked)
+    refresher.AccessTokenLeft(lifetime_stated: True) ->
+      Some(telemetry.AccessTokenLeft)
+    refresher.AccessTokenLeft(lifetime_stated: False) ->
+      Some(telemetry.AccessTokenLeftWithoutLifetime)
+    refresher.RefreshTokenLeft(why) ->
+      Some(case why {
+        refresher.SkippedAtLogout -> telemetry.RefreshTokenLeftAtLogout
+        refresher.NoRevocationEndpoint ->
+          telemetry.RefreshTokenLeftWithoutEndpoint
+        refresher.RevocationRefused | refresher.RevocationFailed ->
+          telemetry.RefreshTokenLeftAfterFailure
+      })
+  }
+  case outcome {
+    None -> Nil
+    Some(outcome) ->
+      sinal.emit(
+        telemetry.unsaved_tokens(),
+        telemetry.SessionMeasurements(
+          duration_ms: secure.monotonic_ms() - started,
+        ),
+        telemetry.UnsavedTokens(outcome:, correlation: client.correlation),
       )
   }
 }
 
-fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
-  let outcome =
-    native.refresh(client.backend, refresh_token: dispatch.refresh_token)
-  let dispatched = fn(result, outcome, claims) {
-    Renewal(result:, outcome:, claims:, dispatched: True, unsettled: None)
+/// The caller's answer to the first report of its own refresh.
+fn reported_refresh(
+  client: Client,
+  outcome: custody.Outcome(refresher.Claims, SessionError),
+  reported: custody.Reported,
+) -> Renewal {
+  let learned = case outcome, reported {
+    custody.Refreshed(_), _ -> provider.Answered
+    custody.NotUsed(RefreshRateLimited), _ -> provider.Faulted
+    custody.NotUsed(RefreshNotSent(_)), _
+    | custody.NotUsed(SessionStoreUnavailable), _
+    -> provider.NothingLearned
+    custody.Unusable(custody.Uncertain(reason)), _ ->
+      case quarantine_from(quarantine.name(reason)), reported {
+        ProviderOutcomeUnknown, _ -> provider.Faulted
+        _, custody.Recorded(_) -> provider.Answered
+        _, _ -> provider.NothingLearned
+      }
+    // A refusal counts only when it was recorded for a live session.
+    _, custody.Recorded(_) -> provider.Answered
+    _, _ -> provider.NothingLearned
   }
-  let settle = fn(settlement, error, event) {
-    case
-      custody.settle(
-        client.custody,
-        dispatch.reference,
-        dispatch.dispatch_id,
-        settlement,
-      )
-    {
-      True -> dispatched(Error(error), Some(event), telemetry.NotReturned)
-      // Unsettled: the lease will run out and quarantine the generation.
-      False ->
-        Renewal(
-          // The settlement also fails when the session has ended, for
-          // example by a logout during the refresh.
-          result: case load(client, dispatch.reference) {
-            Error(error) -> Error(error)
-            Ok(_) -> Error(SessionStoreUnavailable)
-          },
-          outcome: Some(telemetry.RefreshUnavailable),
-          claims: telemetry.NotReturned,
-          dispatched: True,
-          unsettled: Some(case error {
-            RefreshQuarantined(ProviderOutcomeUnknown) | RefreshRateLimited ->
-              provider.Faulted
-            _ -> provider.NothingLearned
-          }),
-        )
-    }
-  }
-  let quarantine = fn(reason) {
-    settle(
-      custody.SettleQuarantine(quarantine_name(reason)),
-      RefreshQuarantined(reason),
-      telemetry.RefreshQuarantined,
+  let dispatched = fn(result, event) {
+    Renewal(
+      result:,
+      outcome: Some(event),
+      claims: telemetry.NotReturned,
+      dispatched: True,
+      learned:,
     )
   }
-  case outcome {
-    Error(failure) ->
-      case failure {
-        protocol.NotReady
-        | protocol.Policy(_)
-        | protocol.Transport(sent: False, ..) ->
-          settle(
-            custody.SettleNotSent,
-            RefreshNotSent(provider_failure(failure)),
-            telemetry.RefreshNotSent,
-          )
-        // A rate limiter refuses the request before the grant is processed,
-        // so the refresh token was not consumed: release the generation.
-        protocol.Endpoint(status: 429, ..) ->
-          settle(
-            custody.SettleNotSent,
-            RefreshRateLimited,
-            telemetry.RefreshRateLimited,
-          )
-        protocol.Endpoint(status:, error:) if status == 400 || status == 401 ->
-          case oauth_error(error) {
-            InvalidGrant ->
-              settle(
-                custody.SettleRejected,
-                RefreshRevoked,
-                telemetry.RefreshRevoked,
-              )
-            code ->
-              case code {
-                // These codes say the request was refused before the grant
-                // was processed (RFC 6749 §5.2): release the generation.
-                InvalidRequest
-                | InvalidClient
-                | UnauthorizedClient
-                | UnsupportedGrantType
-                | InvalidScope ->
-                  settle(
-                    custody.SettleNotSent,
-                    RefreshRejected(code),
-                    telemetry.RefreshRejected,
-                  )
-                // Anything else may follow processing: never send it again.
-                _ -> quarantine(ProviderOutcomeUnknown)
-              }
-          }
+  case reported, outcome {
+    custody.Recorded(token), custody.Refreshed(claims) ->
+      Renewal(
+        ..dispatched(access_of(client, token), telemetry.Refreshed),
+        claims: case claims {
+          refresher.ClaimsReplaced -> telemetry.Replaced
+          refresher.ClaimsKept -> telemetry.NotReturned
+        },
+      )
+    custody.Recorded(_), custody.NotUsed(error) ->
+      dispatched(Error(error), case error {
+        RefreshNotSent(_) -> telemetry.RefreshNotSent
+        RefreshRateLimited -> telemetry.RefreshRateLimited
+        RefreshRejected(_) -> telemetry.RefreshRejected
+        _ -> telemetry.RefreshUnavailable
+      })
+    custody.Recorded(_), custody.Unusable(why) -> {
+      let #(error, event) = spent(why)
+      dispatched(Error(error), event)
+    }
+    custody.SessionOver(gone), _ ->
+      dispatched(
+        Error(read_error(custody.Gone(gone))),
+        telemetry.RefreshUnavailable,
+      )
+    custody.Unconfirmed, _ ->
+      dispatched(Error(RefreshInProgress), telemetry.RefreshUnconfirmed)
+  }
+}
+
+fn call_provider(
+  client: Client,
+  dispatch: custody.Dispatch,
+) -> refresher.Called(SessionError) {
+  let refused = fn(brought, problem) {
+    let reason = quarantine_reason(ResponseRejected(problem))
+    refresher.Refused(brought:, reason:)
+  }
+  let backend =
+    native.within_steps(
+      client.backend,
+      request_ms: longest_token_request_ms,
+      key_fetch_ms: longest_key_fetch_ms + 1000,
+    )
+  case native.refresh(backend, refresh_token: dispatch.refresh_token) {
+    protocol.Issued(brought:, answer: Ok(response)) ->
+      case accept_refresh(client, dispatch, response) {
+        Ok(claims) ->
+          refresher.Accepted(tokens: response.tokens, claims:, brought:)
+        Error(problem) -> refused(brought, problem)
+      }
+    protocol.Issued(brought:, answer: Error(failure)) ->
+      refused(brought, case failure {
         protocol.IdTokenInvalid(reason:, claim:) ->
-          quarantine(
-            ResponseRejected(
-              RefreshedIdTokenInvalid(identity_problem(reason, claim)),
-            ),
-          )
-        protocol.Malformed ->
-          quarantine(ResponseRejected(RefreshResponseMalformed))
-        protocol.Transport(sent: True, ..)
-        | protocol.Endpoint(..)
-        | protocol.UserinfoSubjectMismatch
-        | protocol.Unmapped -> quarantine(ProviderOutcomeUnknown)
+          RefreshedIdTokenInvalid(identity_problem(reason, claim))
+        _ -> RefreshResponseMalformed
+      })
+    protocol.NothingIssued(failure) -> nothing_issued(failure)
+  }
+}
+
+fn nothing_issued(failure: protocol.Failure) -> refresher.Called(SessionError) {
+  let unknown =
+    refresher.Unusable(
+      custody.Uncertain(quarantine_reason(ProviderOutcomeUnknown)),
+    )
+  case failure {
+    protocol.NotReady
+    | protocol.Policy(_)
+    | protocol.Transport(sent: False, ..) ->
+      refresher.NotUsed(RefreshNotSent(provider_failure(failure)))
+    // A rate limiter refuses the request before the grant is processed.
+    protocol.Endpoint(status: 429, ..) -> refresher.NotUsed(RefreshRateLimited)
+    protocol.Endpoint(status:, error:) if status == 400 || status == 401 ->
+      case oauth_error(error) {
+        InvalidGrant -> refresher.Unusable(custody.Refused)
+        // These codes say the request was refused before the grant was
+        // processed (RFC 6749 §5.2).
+        InvalidRequest as code
+        | InvalidClient as code
+        | UnauthorizedClient as code
+        | UnsupportedGrantType as code
+        | InvalidScope as code -> refresher.NotUsed(RefreshRejected(code))
+        // Anything else may follow processing: never send it again.
+        _ -> unknown
       }
-    Ok(response) ->
-      case refreshed_update(client, dispatch, response) {
-        Error(problem) -> quarantine(ResponseRejected(problem))
-        Ok(update) -> {
-          let command =
-            custody.Publish(
-              reference: dispatch.reference,
-              provider: client.provider,
-              dispatch_id: dispatch.dispatch_id,
-              command_id: dispatch.command_id,
-              revision: dispatch.revision,
-              update:,
-            )
-          case identity_from(dispatch.identity) {
-            Error(error) ->
-              dispatched(Error(error), None, telemetry.NotReturned)
-            Ok(identity) -> {
-              let result =
-                publish(
-                  client,
-                  RefreshRecovery(
-                    provider: client.provider,
-                    command: redacted.new(command),
-                    identity:,
-                  ),
-                )
-              dispatched(
-                result,
-                Some(case result {
-                  Ok(_) -> telemetry.Refreshed
-                  Error(RefreshUnconfirmed(_)) -> telemetry.RefreshUnconfirmed
-                  Error(RefreshQuarantined(_)) -> telemetry.RefreshQuarantined
-                  Error(_) -> telemetry.RefreshUnavailable
-                }),
-                case result, update.id_token {
-                  Ok(_), custody.ReplaceWith(_) -> telemetry.Replaced
-                  _, _ -> telemetry.NotReturned
-                },
-              )
-            }
-          }
-        }
-      }
+    // A 200 whose body is not JSON.
+    protocol.Malformed ->
+      refresher.Unusable(
+        custody.Uncertain(
+          quarantine_reason(ResponseRejected(RefreshResponseMalformed)),
+        ),
+      )
+    _ -> unknown
   }
 }
 
 /// Continuity of the refreshed ID token with the original authentication
 /// (OIDC Core §12.2) and the unchanged-scope profile.
-fn refreshed_update(
+fn accept_refresh(
   client: Client,
   dispatch: custody.Dispatch,
   response: protocol.TokenResponse,
-) -> Result(custody.Update, RefreshValidationError) {
+) -> Result(refresher.Claims, RefreshValidationError) {
   let client_id = client.settings.client_id
-  use id_token <- result.try(case response.id_token {
+  let evidence = redacted.reveal(dispatch.evidence)
+  use claims <- result.try(case response.id_token {
     Some(id_token) -> {
       let claims = id_token.claims
-      let original = dispatch.identity
+      let original = redacted.reveal(dispatch.identity)
       use _ <- result.try(case protocol.string_claim(claims, "iss") {
         Some(value) if value == original.issuer -> Ok(Nil)
         _ -> Error(RefreshedIssuerMismatch)
@@ -2859,82 +2949,37 @@ fn refreshed_update(
       use _ <- result.try(case protocol.string_claim(claims, "nonce") {
         None -> Ok(Nil)
         Some(nonce) ->
-          case secure.constant_time_equal(nonce, dispatch.evidence.nonce) {
+          case secure.constant_time_equal(nonce, evidence.nonce) {
             True -> Ok(Nil)
             False -> Error(RefreshedNonceMismatch)
           }
       })
       use _ <- result.try(
-        case
-          protocol.time_claim(claims, "auth_time"),
-          dispatch.evidence.auth_time
-        {
+        case protocol.time_claim(claims, "auth_time"), evidence.auth_time {
           Some(new), Some(old) if new != old ->
             Error(RefreshedAuthenticationTimeMismatch)
           _, _ -> Ok(Nil)
         },
       )
-      Ok(custody.ReplaceWith(id_token.token))
+      Ok(refresher.ClaimsReplaced)
     }
     // OIDC Core §12.2: a refresh response may omit the ID token; the
     // stored ID token, and with it the current claims and the logout hint,
     // is retained.
-    None -> Ok(custody.Retain)
+    None -> Ok(refresher.ClaimsKept)
   })
-  use scopes <- result.try(case response.scopes {
-    [] -> Ok(custody.Retain)
+  case response.scopes {
+    [] -> Ok(claims)
     scopes ->
       case set.from_list(scopes) == set.from_list(dispatch.scopes) {
-        True -> Ok(custody.ReplaceWith(scopes))
+        True -> Ok(claims)
         False -> Error(RefreshedScopeChangeUnsupported)
       }
-  })
-  let now = client.settings.clock()
-  Ok(custody.Update(
-    access_token: response.access_token,
-    token_type: response.token_type,
-    expires_at: option.map(response.expires_in, fn(s) { now + s }),
-    refresh_token: case response.refresh_token {
-      Some(token) -> custody.ReplaceWith(token)
-      None -> custody.Retain
-    },
-    id_token:,
-    scopes:,
-  ))
-}
-
-fn publish(
-  client: Client,
-  recovery: RefreshRecovery,
-) -> Result(Access, SessionError) {
-  let command = redacted.reveal(recovery.command)
-  case custody.publish(client.custody, command) {
-    custody.Published(snapshot) -> access_of(client, snapshot)
-    custody.PublishRejected -> Error(RefreshQuarantined(RefresherLost))
-    // Custody did not confirm the write, and the provider may have rotated
-    // the refresh token: the recovery may hold the only copy of the new
-    // tokens.
-    custody.PublishFailed(custody.Unavailable) | custody.PublishUnknown ->
-      Error(RefreshUnconfirmed(recovery))
-    // The session has ended, or its record does not open.
-    custody.PublishFailed(error) -> Error(read_error(error))
   }
 }
 
-/// Resubmit an unconfirmed publication. The provider is not called; custody
-/// returns the published session if it already accepted it, so repeating the
-/// call is safe. While the store still fails it returns `RefreshUnconfirmed`
-/// again. Once the session has ended, by logout or by its absolute or idle
-/// lifetime, it returns `SessionNotFound`. Repeating an old recovery returns
-/// the session's current tokens.
-pub fn recover_refresh(
-  client: Client,
-  recovery: RefreshRecovery,
-) -> Result(Access, SessionError) {
-  case recovery.provider == client.provider {
-    False -> Error(RefreshRecoveryForeign)
-    True -> publish(client, recovery)
-  }
+fn quarantine_reason(reason: QuarantineReason) -> quarantine.Reason {
+  quarantine.reason(quarantine_name(reason))
 }
 
 fn quarantine_name(reason: QuarantineReason) -> String {
@@ -2991,14 +3036,13 @@ pub fn session_error_action(error: SessionError) -> Action {
     SessionHasNoAccessToken | RefreshTokenUnavailable | RefreshRevoked ->
       Reauthenticate
     RefreshQuarantined(_) -> Reauthenticate
-    SessionForeign | RefreshRecoveryForeign -> FixConfiguration
+    SessionForeign -> FixConfiguration
     RefreshRejected(InvalidClient) | RefreshRejected(UnauthorizedClient) ->
       FixConfiguration
     RefreshRejected(UnsupportedGrantType) -> FixConfiguration
     RefreshRejected(_) | RefreshRateLimited -> RetryLater
-    SessionStoreUnavailable | RefreshWaitTimedOut -> RetryLater
+    SessionStoreUnavailable | RefreshInProgress -> RetryLater
     RefreshNotSent(_) -> RetryLater
-    RefreshUnconfirmed(_) -> Recover
     // Neither is cured by signing in again: the next refresh would end the
     // same way.
     ClaimsNotRenewed(NotReturned) | ClaimsNotRenewed(IssuedTooLongAgo) ->
@@ -3025,11 +3069,8 @@ pub fn describe_session_error(error: SessionError) -> String {
       "the refresh token is quarantined: " <> quarantine_name(reason)
     RefreshRateLimited ->
       "the token endpoint answered 429; the refresh may be tried again later"
-    RefreshWaitTimedOut ->
-      "another request's refresh did not settle in time (with_refresh_wait)"
-    RefreshUnconfirmed(_) ->
-      "refreshed tokens were not confirmed in custody; call recover_refresh"
-    RefreshRecoveryForeign -> "the refresh recovery belongs to another client"
+    RefreshInProgress ->
+      "a refresh of this session is under way; try again later"
     ClaimsNotRenewed(NotReturned) ->
       "the refresh returned no ID token, so the claims were not renewed"
     ClaimsNotRenewed(IssuedTooLongAgo) ->
@@ -3086,7 +3127,7 @@ pub fn userinfo(
   case
     native.userinfo(
       client.backend,
-      access_token: access.token.reveal(),
+      access_token: access_token_value(access.token),
       expected_subject: subject,
     )
   {
@@ -3157,9 +3198,9 @@ pub fn client_credentials(
   case native.client_credentials(client.backend, scopes) {
     Ok(response) ->
       Ok(ClientToken(
-        access_token: new_access_token(
-          response.access_token,
-          response.token_type,
+        access_token: OfClient(
+          reveal: fn() { response.access_token },
+          token_type: response.token_type,
         ),
         expires_at: option.map(response.expires_in, fn(s) {
           timestamp.from_unix_seconds(now + s)
@@ -3340,6 +3381,10 @@ pub type RevocationPolicy {
   /// Revoke the refresh token, or the access token when the session has no
   /// refresh token. The default.
   RevokeRefreshToken
+  /// Leave the tokens valid at the provider until they expire there. A refresh
+  /// under way then neither saves nor revokes its new refresh token. The
+  /// application does not receive that token; the telemetry event
+  /// `unsaved_tokens` reports it as `RefreshTokenLeftAtLogout`.
   SkipRevocation
 }
 
@@ -3452,39 +3497,36 @@ pub fn logout(
     same_provider(client, session) |> result.map_error(LogoutSession),
   )
   // Removal is by reference, not revision: a refresh that raced this logout
-  // must not keep the session alive. The removed snapshot carries the
+  // must not keep the session alive. The removed entry carries the
   // latest tokens for revocation and the hint.
-  use snapshot <- result.try(
+  use #(id_token, revocable) <- result.try(
     case
       custody.remove(
         client.custody,
         redacted.reveal(session.reference),
         client.provider,
+        case options.revocation {
+          SkipRevocation -> custody.KeepLateTokens
+          RevokeRefreshToken -> custody.RevokeLateTokens
+        },
       )
     {
       custody.RemovalFailed -> Error(LogoutStoreUnavailable)
       custody.RemovalMissing -> Error(LogoutSession(SessionNotFound))
-      custody.RemovalForeign -> Error(LogoutSession(SessionForeign))
-      custody.Removed(snapshot) -> Ok(snapshot)
+      custody.Removed(id_token:, revocable:) -> Ok(#(id_token, revocable))
     },
   )
-  let tokens = snapshot.entry.tokens
   let revocation = case options.revocation {
     SkipRevocation -> RevocationSkipped
     RevokeRefreshToken ->
-      case tokens.refresh_token, tokens.access_token {
-        None, "" -> RevocationSkipped
-        refresh_token, access_token -> {
-          let #(token, hint) = case refresh_token {
-            Some(token) -> #(token, "refresh_token")
-            None -> #(access_token, "access_token")
-          }
-          case native.revoke(client.backend, token:, hint:) {
+      case revocable {
+        None -> RevocationSkipped
+        Some(token) ->
+          case native.revoke(client.backend, token) {
             Ok(Nil) -> Revoked
             Error(protocol.Policy("endpoint_missing")) -> RevocationUnsupported
             Error(failure) -> RevocationFailed(provider_failure(failure))
           }
-        }
       }
   }
   let provider_logout = case native.metadata(client.backend) {
@@ -3496,7 +3538,7 @@ pub fn logout(
           case
             native.logout_url(
               client.backend,
-              id_token_hint: tokens.id_token,
+              id_token_hint: id_token,
               post_logout_redirect_uri: options.post_logout_redirect_uri,
               state: options.state,
             )

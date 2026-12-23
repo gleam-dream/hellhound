@@ -16,7 +16,6 @@ import hellhound
 import hellhound/config
 import hellhound/telemetry
 import hellhound_login_test.{authorize, logged_in, settings, start, with_clock}
-import hellhound_store_support as faults
 import hellhound_test_support as support
 import sinal
 
@@ -154,45 +153,6 @@ pub fn a_role_change_is_read_after_each_refresh_path_test() {
   hellhound.stop(client)
   support.provider_stop(provider)
 }
-
-fn durable_client(
-  provider: support.Provider,
-) -> #(hellhound.Client, faults.Control) {
-  let #(custody, control) = faults.memory()
-  let client =
-    start(
-      settings(provider)
-      |> config.with_store_timeout(duration.milliseconds(200))
-      |> config.with_custody_store(custody)
-      |> config.with_sealing_key(faults.sealing_key()),
-    )
-  #(client, control)
-}
-
-/// An unconfirmed publication is returned as it is; after `recover_refresh`
-/// the role change is read and no second provider call is made.
-pub fn an_unconfirmed_renewal_recovers_without_a_second_call_test() {
-  let provider = support.provider_start(support.Standard)
-  claims(provider, [issued_ago(1000), ..role_claims(["admin"])])
-  let #(client, control) = durable_client(provider)
-  let session = logged_in(provider, client)
-  claims(provider, role_claims(["operator"]))
-  // Writes during the renewal: the reservation, then the publication.
-  faults.lose_ack_of(control, 2)
-  let assert Error(hellhound.RefreshUnconfirmed(recovery) as error) =
-    hellhound.current_identity(client, session, bound(client))
-  assert hellhound.session_error_action(error) == hellhound.Recover
-  let requests = support.token_requests(provider)
-  let assert Ok(recovered) = hellhound.recover_refresh(client, recovery)
-  assert roles(hellhound.session_identity(recovered.session)) == ["operator"]
-  assert current_roles(client, session) == ["operator"]
-  assert current_roles(client, recovered.session) == ["operator"]
-  assert support.token_requests(provider) == requests
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-// --- The bounded read ----------------------------------------------------------
 
 pub fn claims_within_the_bound_make_no_provider_call_test() {
   let provider = support.provider_start(support.Standard)
@@ -342,13 +302,18 @@ pub fn a_stored_issue_time_in_the_future_renews_test() {
 
 /// Past the bound, a session that was never given a refresh token cannot
 /// renew: the person signs in again, and nothing is sent.
+/// An empty one in the login's answer is none.
 pub fn a_session_without_a_refresh_token_must_reauthenticate_test() {
+  use behaviour <- list.each([
+    support.DropRefreshToken,
+    support.TokenField("refresh_token", ""),
+  ])
   let provider = support.provider_start(support.Standard)
   claims(provider, [issued_ago(1000)])
   let client = start(settings(provider))
   let assert Ok(redirect) =
     hellhound.begin_login(client, hellhound.default_login())
-  support.script(provider, support.Code("code-1"), support.DropRefreshToken)
+  support.script(provider, support.Code("code-1"), behaviour)
   let assert Ok(session) =
     hellhound.complete_login(client, authorize(provider, redirect, "code-1"))
   let requests = support.token_requests(provider)

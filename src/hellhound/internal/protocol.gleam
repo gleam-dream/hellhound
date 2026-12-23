@@ -8,6 +8,7 @@ import gleam/float
 import gleam/list
 import gleam/option.{type Option}
 import gleam/result
+import hellhound/internal/custody
 
 pub type Metadata {
   Metadata(
@@ -50,19 +51,36 @@ pub type Failure {
   Unmapped
 }
 
+/// A verified ID token: its claims, and their text exactly as signed.
 pub type IdToken {
-  IdToken(token: String, claims: Dynamic)
+  IdToken(claims: Dynamic, payload: Result(String, Nil))
 }
 
+/// A token answer for a user. The tokens are sealed; the rest is what
+/// Hellhound checks before it saves them.
 pub type TokenResponse {
   TokenResponse(
-    access_token: String,
-    token_type: String,
-    expires_in: Option(Int),
-    refresh_token: Option(String),
+    tokens: custody.Fresh,
     id_token: Option(IdToken),
     scopes: List(String),
   )
+}
+
+/// A token for the client itself. It has no session.
+pub type ClientGrant {
+  ClientGrant(
+    access_token: String,
+    token_type: String,
+    expires_in: Option(Int),
+    scopes: List(String),
+  )
+}
+
+/// How a refresh request ended. What the provider has issued is known even
+/// when the rest of the answer is refused.
+pub type RefreshAnswer {
+  NothingIssued(Failure)
+  Issued(brought: custody.Brought, answer: Result(TokenResponse, Failure))
 }
 
 pub type Introspected {

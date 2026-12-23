@@ -1,11 +1,12 @@
 # Migrating from Hellhound 0.5 to 0.6
 
-| Change                                                                        | Who must act                                               |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| [One setting for the sealing keys](#one-setting-for-the-sealing-keys)         | Applications that call `config.with_previous_sealing_keys` |
-| [Stores have two write conditions](#stores-have-two-write-conditions)         | Applications with their own store adapter                  |
-| [Two login errors that never occurred](#two-login-errors-that-never-occurred) | Applications that match on every `IdentityProblem`         |
-| [PostgreSQL adapter 0.2.4](#postgresql-adapter-024)                           | Applications that use `hellhound_postgres`                 |
+| Change                                                                              | Who must act                                                                                               |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| [One setting for the sealing keys](#one-setting-for-the-sealing-keys)               | Applications that call `config.with_previous_sealing_keys`                                                 |
+| [Stores have two write conditions](#stores-have-two-write-conditions)               | Applications with their own store adapter                                                                  |
+| [Two login errors that never occurred](#two-login-errors-that-never-occurred)       | Applications that match on every `IdentityProblem`                                                         |
+| [Hellhound saves the tokens of a refresh](#hellhound-saves-the-tokens-of-a-refresh) | Applications that match on `SessionError` or call `recover_refresh`, and everyone who sets a shutdown time |
+| [PostgreSQL adapter 0.2.4](#postgresql-adapter-024)                                 | Applications that use `hellhound_postgres`                                                                 |
 
 ## One setting for the sealing keys
 
@@ -83,6 +84,49 @@ If your own code used the timed write for records of its own, keep that query in
 **Why.** Nothing produced them. A login has no earlier subject to compare with, and every encrypted ID token is refused as `EncryptedIdTokenUnsupported`.
 
 **What to do.** Delete their branches. `RefreshedSubjectMismatch` and `UserinfoSubjectMismatch`, which do occur, are unchanged.
+
+## Hellhound saves the tokens of a refresh
+
+**What changed.** When the store does not confirm the new tokens of a refresh, Hellhound keeps them, tries again, and gives them up when its time is over. The application no longer receives them.
+
+| 0.5                                                            | 0.6                                                                                |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `RefreshUnconfirmed(recovery)` (`Recover`)                     | `RefreshInProgress` (`RetryLater`)                                                 |
+| `RefreshWaitTimedOut` (`RetryLater`)                           | `RefreshInProgress` (`RetryLater`)                                                 |
+| `RefreshRecovery`, `recover_refresh`, `RefreshRecoveryForeign` | removed                                                                            |
+| the telemetry outcome `unconfirmed`: a recovery was returned   | the same outcome; `[hellhound, unsaved_tokens]` follows if the tokens are given up |
+
+**Why.** The error value held the only copy of the tokens. A request that was killed, or an application that dropped the value, signed the user out and left valid tokens at the provider.
+
+**What to do.** Delete the recovery of a refresh, and any place that keeps a recovery value:
+
+```gleam
+// 0.5
+case hellhound.access_token(client, session) {
+  Ok(access) -> use_token(access)
+  Error(hellhound.RefreshUnconfirmed(recovery)) -> keep_and_retry(recovery)
+  Error(error) -> handle(hellhound.session_error_action(error))
+}
+// 0.6
+case hellhound.access_token(client, session) {
+  Ok(access) -> use_token(access)
+  Error(error) -> handle(hellhound.session_error_action(error))
+}
+```
+
+No session error has the action `Recover` any more. Keep the branch for logins: `CustodyUnconfirmed` and `recover_custody` are unchanged.
+
+**What users can notice**
+
+- **After a crash during a refresh**, the session answers `RefreshInProgress`, or an access token that is still valid, for about two minutes: 97 s with the default timeouts, at most 117 s, if the clocks of your nodes agree. Then the user signs in again. The same happens after an exception in the refresh once the provider has answered. In 0.5 that came after about 26 s, also when the refresh was only slow.
+- **When the store is silent for about a minute after the provider answered**, the new refresh token is revoked, and the user signs in again. At some providers a revocation also signs the user out on other devices.
+- **With a provider that needs more than 30 s** for a token request, every refresh makes the user sign in again. Inside a refresh, longer values of `config.with_request_timeout` and `config.with_store_timeout` are shortened to 30 s and 5 s. No configuration is refused, and all other requests keep your values.
+
+**Give a shutdown enough time.** `stop` now lets a refresh under way finish. That takes up to 56 s with the default timeouts, and at most 76 s; without a refresh it ends as before. Many platforms kill a program 30 s after they ask it to stop. Then the new tokens of a refresh can still be lost, and that user signs in again after the two minutes. To avoid it, allow 60 s with the default timeouts, or 80 s with any others.
+
+**If you turned revocation off** with `SkipRevocation` at logout, that now also covers a refresh under way. Its new refresh token is then neither saved nor revoked, and stays valid at the provider until it expires. The application does not receive it. `[hellhound, unsaved_tokens]` reports this as `refresh_token_left_at_logout`, and a revoked token as `revoked`.
+
+**Upgrade.** Nodes on 0.5 and 0.6 can share a store. While 0.5 nodes still run, they report a refresh of a 0.6 node as lost only after its longer time. A logout on a 0.5 node does not record `SkipRevocation`, so a refresh under way on a 0.6 node revokes.
 
 ## PostgreSQL adapter 0.2.4
 

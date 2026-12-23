@@ -15,6 +15,7 @@ import gleam/result
 import gleam/string
 import gleam/time/timestamp
 import gleam/uri
+import hellhound/internal/custody
 import hellhound/internal/native/jose
 import hellhound/internal/native/provider.{type Provider}
 import hellhound/internal/protocol.{
@@ -71,6 +72,19 @@ pub fn within(client: Client, remaining_ms: Int) -> Client {
       timeout_ms: int.min(client.policy.timeout_ms, remaining),
     ),
     provider: provider.within(client.provider, remaining),
+  )
+}
+
+/// The same client for one refresh: the token request and the fetch of the
+/// provider's keys have a limit each.
+pub fn within_steps(
+  client: Client,
+  request_ms request_ms: Int,
+  key_fetch_ms key_fetch_ms: Int,
+) -> Client {
+  Client(
+    ..within(client, request_ms),
+    provider: provider.within(client.provider, key_fetch_ms),
   )
 }
 
@@ -167,27 +181,42 @@ pub fn exchange_code(
     ]),
   )
   token_response(client, snapshot, body, Some(nonce))
+  |> result.map(sealed_response(client, _))
 }
 
 pub fn refresh(
   client: Client,
-  refresh_token refresh_token: String,
-) -> Result(TokenResponse, Failure) {
+  refresh_token refresh_token: custody.ForProvider,
+) -> protocol.RefreshAnswer {
   // The subject and other continuity rules are checked by Hellhound's custody
   // owner; an absent refreshed ID token is permitted (OIDC Core §12.2).
-  use #(snapshot, body) <- result.try(
-    token_request(client, [
-      #("grant_type", "refresh_token"),
-      #("refresh_token", refresh_token),
-    ]),
-  )
-  token_response(client, snapshot, body, None)
+  case token_request(client, custody.refresh_form(refresh_token)) {
+    Error(failure) -> protocol.NothingIssued(failure)
+    Ok(#(snapshot, body)) ->
+      protocol.Issued(
+        brought: custody.brought(
+          decode.run(
+            body,
+            decode.at(["refresh_token"], refresh_token_decoder()),
+          )
+            |> result.unwrap(None),
+          sent: refresh_token,
+          lifetime_stated: decode.run(
+            body,
+            decode.at(["expires_in"], lifetime_decoder()),
+          )
+            |> result.is_ok,
+        ),
+        answer: token_response(client, snapshot, body, None)
+          |> result.map(sealed_response(client, _)),
+      )
+  }
 }
 
 pub fn client_credentials(
   client: Client,
   scopes: List(String),
-) -> Result(TokenResponse, Failure) {
+) -> Result(protocol.ClientGrant, Failure) {
   let scope = case scopes {
     [] -> []
     scopes -> [#("scope", string.join(scopes, " "))]
@@ -195,7 +224,13 @@ pub fn client_credentials(
   use #(snapshot, body) <- result.try(
     token_request(client, [#("grant_type", "client_credentials"), ..scope]),
   )
-  token_response(client, snapshot, body, None)
+  use #(raw, _) <- result.map(token_response(client, snapshot, body, None))
+  protocol.ClientGrant(
+    access_token: raw.access_token,
+    token_type: raw.token_type,
+    expires_in: raw.expires_in,
+    scopes: raw.scopes,
+  )
 }
 
 fn token_request(
@@ -303,7 +338,7 @@ fn token_response(
   snapshot: provider.Snapshot,
   body: Dynamic,
   nonce: Option(String),
-) -> Result(TokenResponse, Failure) {
+) -> Result(#(RawToken, Option(protocol.IdToken)), Failure) {
   use raw <- result.try(
     decode.run(body, raw_token_decoder())
     |> result.replace_error(protocol.Malformed),
@@ -318,16 +353,32 @@ fn token_response(
           expectations(client, nonce, Some(raw.access_token)),
         )
       })
-      |> result.map(fn(claims) { Some(protocol.IdToken(token:, claims:)) })
+      |> result.map(fn(claims) {
+        Some(protocol.IdToken(claims:, payload: custody.payload_text(token)))
+      })
   })
-  Ok(protocol.TokenResponse(
-    access_token: raw.access_token,
-    token_type: raw.token_type,
-    expires_in: raw.expires_in,
-    refresh_token: raw.refresh_token,
+  Ok(#(raw, id_token))
+}
+
+/// From here on, only custody can open the tokens.
+fn sealed_response(
+  client: Client,
+  response: #(RawToken, Option(protocol.IdToken)),
+) -> TokenResponse {
+  let #(raw, id_token) = response
+  let now = client.clock()
+  protocol.TokenResponse(
+    tokens: custody.fresh(
+      access_token: raw.access_token,
+      token_type: raw.token_type,
+      expires_at: option.map(raw.expires_in, fn(s) { now + s }),
+      refresh_token: raw.refresh_token,
+      id_token: raw.id_token,
+      scopes: raw.scopes,
+    ),
     id_token:,
     scopes: raw.scopes,
-  ))
+  )
 }
 
 fn expectations(
@@ -378,24 +429,35 @@ type RawToken {
   )
 }
 
+/// A lifetime is a non-negative integer (some providers send a string).
+fn lifetime_decoder() -> decode.Decoder(Option(Int)) {
+  decode.one_of(decode.int, [
+    decode.then(decode.string, fn(s) {
+      case int.parse(s) {
+        Ok(n) -> decode.success(n)
+        Error(Nil) -> decode.failure(0, "expires_in")
+      }
+    }),
+  ])
+  |> decode.then(fn(n) {
+    case n >= 0 {
+      True -> decode.success(Some(n))
+      False -> decode.failure(None, "expires_in")
+    }
+  })
+}
+
+/// An empty refresh token is none: it must not replace the one in use.
+fn refresh_token_decoder() -> decode.Decoder(Option(String)) {
+  use token <- decode.map(decode.optional(decode.string))
+  case token {
+    Some("") -> None
+    _ -> token
+  }
+}
+
 fn raw_token_decoder() -> decode.Decoder(RawToken) {
   let opt_string = decode.optional(decode.string)
-  // A lifetime is a non-negative integer (some providers send a string).
-  let expires =
-    decode.one_of(decode.int, [
-      decode.then(decode.string, fn(s) {
-        case int.parse(s) {
-          Ok(n) -> decode.success(n)
-          Error(Nil) -> decode.failure(0, "expires_in")
-        }
-      }),
-    ])
-    |> decode.then(fn(n) {
-      case n >= 0 {
-        True -> decode.success(Some(n))
-        False -> decode.failure(None, "expires_in")
-      }
-    })
   // Hellhound sends access tokens as Bearer tokens only (RFC 6750); a
   // sender-constrained type such as DPoP would be misused.
   let bearer =
@@ -405,10 +467,25 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
         _ -> decode.failure("Bearer", "token_type")
       }
     })
-  use access_token <- decode.field("access_token", decode.string)
+  let present =
+    decode.then(decode.string, fn(token) {
+      case token {
+        "" -> decode.failure("", "access_token")
+        _ -> decode.success(token)
+      }
+    })
+  use access_token <- decode.field("access_token", present)
   use token_type <- decode.optional_field("token_type", "Bearer", bearer)
-  use expires_in <- decode.optional_field("expires_in", None, expires)
-  use refresh_token <- decode.optional_field("refresh_token", None, opt_string)
+  use expires_in <- decode.optional_field(
+    "expires_in",
+    None,
+    lifetime_decoder(),
+  )
+  use refresh_token <- decode.optional_field(
+    "refresh_token",
+    None,
+    refresh_token_decoder(),
+  )
   use id_token <- decode.optional_field("id_token", None, opt_string)
   use scopes <- decode.optional_field("scope", [], scopes_decoder())
   decode.success(RawToken(
@@ -535,8 +612,7 @@ fn introspection_decoder(body: Dynamic) -> decode.Decoder(Introspected) {
 /// 200 whether or not the token was valid.
 pub fn revoke(
   client: Client,
-  token token: String,
-  hint hint: String,
+  token: custody.ForProvider,
 ) -> Result(Nil, Failure) {
   use snapshot <- result.try(provider.snapshot_of(client.provider))
   use endpoint <- result.try(option.to_result(
@@ -544,10 +620,12 @@ pub fn revoke(
     protocol.Policy("endpoint_missing"),
   ))
   case
-    authenticated_post(client, snapshot.metadata, endpoint, [
-      #("token", token),
-      #("token_type_hint", hint),
-    ])
+    authenticated_post(
+      client,
+      snapshot.metadata,
+      endpoint,
+      custody.revocation_form(token),
+    )
   {
     Ok(response) if response.status == 200 -> Ok(Nil)
     Ok(response) ->

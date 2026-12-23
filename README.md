@@ -273,10 +273,6 @@ pub type Decision {
   Denied
   /// Nothing was decided: deny this request and keep the session.
   TryAgainLater
-  /// Refreshed tokens are still not confirmed in custody: deny this request,
-  /// keep the value, and pass it to `hellhound.recover_refresh` again. It is
-  /// the only copy of those tokens.
-  Recovering(hellhound.RefreshRecovery)
   /// The session was ended: send the person to sign in.
   SignInAgain
   /// An operator must act: deny, keep the session, and alert.
@@ -319,11 +315,9 @@ fn denied(
   error: hellhound.SessionError,
 ) -> Decision {
   case hellhound.session_error_action(error), error {
-    // Publication was not confirmed. Recover it, without another provider
-    // call; the next request reads the renewed claims.
-    hellhound.Recover, hellhound.RefreshUnconfirmed(recovery) ->
-      recover(client, recovery, 3)
-    hellhound.Recover, _ | hellhound.RetryLater, _ -> TryAgainLater
+    // This includes `RefreshInProgress`: Hellhound keeps the new tokens and
+    // saves them, or gives them up. No session error asks to `Recover`.
+    hellhound.RetryLater, _ | hellhound.Recover, _ -> TryAgainLater
     // The session cannot be used again (its refresh token is revoked or
     // quarantined, or it is gone): end it before redirecting.
     hellhound.Reauthenticate, _ ->
@@ -345,23 +339,6 @@ fn denied(
       hellhound.ClaimsNotRenewed(hellhound.NotReturned)
     -> Misconfigured
     hellhound.FixConfiguration, _ | hellhound.RejectRequest, _ -> Misconfigured
-  }
-}
-
-/// Until custody confirms the publication, the refreshed tokens exist only
-/// in the recovery value. Each unconfirmed attempt returns the value to pass
-/// to the next one. A request cannot wait for ever, so after a few attempts
-/// the value is handed to the caller, which keeps it and tries again.
-fn recover(
-  client: hellhound.Client,
-  recovery: hellhound.RefreshRecovery,
-  attempts: Int,
-) -> Decision {
-  case hellhound.recover_refresh(client, recovery) {
-    Error(hellhound.RefreshUnconfirmed(next)) if attempts > 1 ->
-      recover(client, next, attempts - 1)
-    Error(hellhound.RefreshUnconfirmed(next)) -> Recovering(next)
-    _ -> TryAgainLater
   }
 }
 
@@ -470,12 +447,22 @@ configuration alone supplies no introspection credentials.
   closes on a timer when the claims pass the bound, without polling while idle.
 - Do not blindly resend a possibly consumed authorization code or refresh token.
   Branch on `login_error_action` or `session_error_action`; keep errors carrying
-  `Recover` evidence for `recover_custody` or `recover_refresh`.
-- Handle `RefreshUnconfirmed` from `access_token`, `refresh`, `current_identity`
-  and `userinfo`. A store outage during a refresh returns it, even while the old
-  access token is still valid. It may hold the only copy of the new tokens: keep
-  it and call `recover_refresh` until the store answers. Dropping it can require
-  a new sign-in.
+  `Recover` evidence for `recover_custody`.
+- Treat `RefreshInProgress` as "try again later". Hellhound keeps the new tokens
+  of a refresh until the store has them. After a crash during a refresh, the
+  session answers it for about two minutes (97 s with the default timeouts, at
+  most 117 s), or an access token that is still valid. Then the user signs in
+  again. These times assume that the clocks of your nodes agree.
+- If the store stays silent until that time is nearly over, Hellhound revokes
+  the new refresh token. At some providers this also signs the user out on other
+  devices. The telemetry event `unsaved_tokens` reports it.
+- **Give a shutdown enough time.** `hellhound.stop` lets a refresh under way
+  finish: up to 56 s with the default timeouts, and at most 76 s. If your platform
+  kills the program sooner, for example after 30 s, the tokens of that refresh can
+  be lost, and its user signs in again.
+- Inside a refresh the provider has at most 30 s to answer a token request, also
+  if `config.with_request_timeout` allows more. With a slower provider, the user
+  signs in again.
 - Provider traffic uses verified HTTPS and public destinations by default.
   Login checks issuer, audience, nonce and callback matching. Register every
   allowed callback address with the provider.

@@ -11,6 +11,7 @@
 //// | `[hellhound, http, request]` (`http_request`) | an outbound provider request completes or fails |
 //// | `[hellhound, login]` (`login`) | `complete_login` or `recover_custody` returns |
 //// | `[hellhound, refresh]` (`refresh`) | a refresh completes, joins another, or fails |
+//// | `[hellhound, unsaved_tokens]` (`unsaved_tokens`) | a refresh ends with new tokens that the store does not have |
 //// | `[hellhound, current_identity]` (`current_identity`) | a bounded claims read returns, with or without a refresh |
 //// | `[hellhound, logout]` (`logout`) | `logout` ends a session |
 ////
@@ -294,7 +295,7 @@ pub type RefreshQuarantine {
   QuarantinedOutcomeUnknown
   /// The provider answered, and the response was not acceptable.
   QuarantinedResponseRejected
-  /// The refreshing request's lease ran out before it settled.
+  /// The hold of a refresh ended without a recorded outcome.
   QuarantinedRefresherLost
 }
 
@@ -333,7 +334,8 @@ pub type RefreshOutcome {
   RefreshQuarantined
   /// Another request's refresh did not settle within the wait.
   RefreshWaitTimedOut
-  /// Publication was not confirmed; a recovery value was returned.
+  /// The provider answered, and the store did not confirm the outcome yet.
+  /// `unsaved_tokens` follows when the tokens are given up.
   RefreshUnconfirmed
   /// The custody store did not answer.
   RefreshUnavailable
@@ -401,6 +403,66 @@ pub fn refresh() -> sinal.Event(SessionMeasurements, Refresh) {
     fields.success(Refresh(outcome:, claims:, quarantine:, correlation:))
   }
   sinal.event(["hellhound", "refresh"], session_duration(), metadata)
+}
+
+/// `[hellhound, unsaved_tokens]` metadata. Emitted at most once for a refresh,
+/// from its own process, after its caller had an answer.
+pub type UnsavedTokens {
+  UnsavedTokens(outcome: UnsavedOutcome, correlation: Option(Correlation))
+}
+
+/// What became of the new tokens of a refresh that were not saved.
+pub type UnsavedOutcome {
+  /// The provider revoked the new refresh token.
+  UnsavedTokensRevoked
+  /// There was no new refresh token. The access token expires by itself.
+  AccessTokenLeft
+  /// As `AccessTokenLeft`, and the provider did not say when it expires.
+  AccessTokenLeftWithoutLifetime
+  /// The session was logged out with `SkipRevocation`, so the new refresh token
+  /// was not revoked. It stays valid until it expires at the provider.
+  RefreshTokenLeftAtLogout
+  /// The provider has no revocation endpoint. The new refresh token stays
+  /// valid until it expires there.
+  RefreshTokenLeftWithoutEndpoint
+  /// The revocation was refused, or failed until the refresh had to end. The
+  /// new refresh token can stay valid until it expires at the provider.
+  RefreshTokenLeftAfterFailure
+}
+
+pub const unsaved_outcomes = [
+  UnsavedTokensRevoked,
+  AccessTokenLeft,
+  AccessTokenLeftWithoutLifetime,
+  RefreshTokenLeftAtLogout,
+  RefreshTokenLeftWithoutEndpoint,
+  RefreshTokenLeftAfterFailure,
+]
+
+/// The descriptor for `[hellhound, unsaved_tokens]`; `outcome` is a snake_case
+/// binary and `duration_ms` counts from the start of the refresh.
+pub fn unsaved_tokens() -> sinal.Event(SessionMeasurements, UnsavedTokens) {
+  let metadata = {
+    use outcome <- fields.include(
+      fields.enum("outcome", unsaved_outcomes, fn(o) {
+        case o {
+          UnsavedTokensRevoked -> "revoked"
+          AccessTokenLeft -> "access_token_left"
+          AccessTokenLeftWithoutLifetime -> "access_token_left_without_lifetime"
+          RefreshTokenLeftAtLogout -> "refresh_token_left_at_logout"
+          RefreshTokenLeftWithoutEndpoint ->
+            "refresh_token_left_without_endpoint"
+          RefreshTokenLeftAfterFailure -> "refresh_token_left_after_failure"
+        }
+      }),
+      get: fn(m) { m.outcome },
+    )
+    use correlation <- fields.include(correlation.field(), get: fn(m) {
+      m.correlation
+    })
+    fields.success(UnsavedTokens(outcome:, correlation:))
+  }
+  sinal.event(["hellhound", "unsaved_tokens"], session_duration(), metadata)
 }
 
 /// `[hellhound, current_identity]` metadata: emitted once for every bounded

@@ -11,7 +11,7 @@
 -module(hellhound_test_provider).
 
 -export([
-    start/0, start/1, stop/1, issuer/1, issue_code/3, script/3, token_requests/1,
+    start/0, start/1, stop/1, issuer/1, issue_code/3, script/3, token_requests/1, revoked_tokens/1,
     metadata/2, refresh_tokens/1, set_claims/2, set_introspection_expiry/2, key/1, rotate_key/1
 ]).
 
@@ -24,7 +24,7 @@ start(Overrides) ->
     Table = ets:new(hellhound_test_provider, [public, set]),
     Key = jose_jwk:generate_key({rsa, 2048}),
     Kid = <<"test-key-1">>,
-    ets:insert(Table, [{key, Key, Kid}, {token_requests, 0}, {metadata_overrides, Overrides}, {claims, #{}}]),
+    ets:insert(Table, [{key, Key, Kid}, {token_requests, 0}, {metadata_overrides, no_revocation(Overrides)}, {claims, #{}}]),
     Handler = fun(Request) -> handle(Table, Request) end,
     Server = hellhound_test_server:start("localhost", Handler),
     ets:insert(Table, {issuer, hellhound_test_server:url(Server, "")}),
@@ -44,8 +44,16 @@ key(#{table := Table}) ->
 token_requests(#{table := Table}) -> lookup(Table, token_requests).
 
 metadata(#{table := Table}, Overrides) ->
-    ets:insert(Table, {metadata_overrides, Overrides}),
+    ets:insert(Table, {metadata_overrides, no_revocation(Overrides)}),
     nil.
+
+%% Revocation is advertised only when a variant asks for it.
+no_revocation(Overrides) ->
+    maps:merge(#{<<"revocation_endpoint">> => delete}, Overrides).
+
+%% Every token that was revoked.
+revoked_tokens(#{table := Table}) ->
+    [T || {{revoked, T}, _} <- ets:tab2list(Table)].
 
 %% Extra or replacement ID-token claims for every issued ID token.
 set_claims(#{table := Table}, Claims) ->
@@ -101,6 +109,7 @@ handle(Table, #{path := <<"/.well-known/openid-configuration">>}) ->
         <<"userinfo_endpoint">> => <<Issuer/binary, "/userinfo">>,
         <<"introspection_endpoint">> => <<Issuer/binary, "/introspect">>,
         <<"end_session_endpoint">> => <<Issuer/binary, "/logout">>,
+        <<"revocation_endpoint">> => <<Issuer/binary, "/revoke">>,
         <<"jwks_uri">> => <<Issuer/binary, "/jwks">>,
         <<"response_types_supported">> => [<<"code">>],
         <<"response_modes_supported">> => [<<"query">>, <<"form_post">>],
@@ -149,6 +158,7 @@ handle(Table, #{path := <<"/token">>, body := Body}) ->
                     %% A scripted error response does not consume the token.
                     case ets:lookup(Table, {script, {refresh, Rt}}) of
                         [{_, drop_refresh_token}] -> ets:insert(Table, {{refresh, Rt}, Grant});
+                        [{_, {token_field, <<"refresh_token">>, <<>>}}] -> ets:insert(Table, {{refresh, Rt}, Grant});
                         [{_, {status, _, _}}] -> ets:insert(Table, {{refresh, Rt}, Grant});
                         [{_, {delay_status, _, _, _}}] -> ets:insert(Table, {{refresh, Rt}, Grant});
                         _ -> ok
@@ -160,6 +170,14 @@ handle(Table, #{path := <<"/token">>, body := Body}) ->
             json(200, #{<<"access_token">> => rand(), <<"token_type">> => <<"Bearer">>, <<"expires_in">> => 60});
         _ ->
             json(400, #{<<"error">> => <<"unsupported_grant_type">>})
+    end;
+handle(Table, #{path := <<"/revoke">>, body := Body}) ->
+    #{<<"token">> := Token} = maps:from_list(uri_string:dissect_query(Body)),
+    case ets:take(Table, {script, revocation}) of
+        [{_, {status, Status, Error}}] -> json(Status, #{<<"error">> => Error});
+        [] ->
+            ets:insert(Table, {{revoked, Token}, true}),
+            json(200, #{})
     end;
 handle(Table, #{path := <<"/userinfo">>}) ->
     Default = json(200, #{<<"sub">> => <<"subject-1">>, <<"email">> => <<"user@example.test">>}),

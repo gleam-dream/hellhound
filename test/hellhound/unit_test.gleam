@@ -455,3 +455,20 @@ pub fn configured_scopes_count_towards_the_login_cookie_test() {
     )
     == [config.LoginCookieTooLarge]
 }
+
+/// An entry that HTTP Gun's host list cannot match is named by `new`.
+pub fn allowed_hosts_follow_http_guns_rule_test() {
+  let hosts = [
+    "", "idp.example/path", "idp.example:0", "idp.example?b", "idp.example#x",
+    "user@idp.example", "idp example",
+  ]
+  assert errors(config.with_allowed_hosts(base(), hosts))
+    == list.map(hosts, config.InvalidAllowedHost)
+  assert errors(
+      config.with_allowed_hosts(base(), [
+        "IDP.example", "localhost", "127.0.0.1", "idp.example:8443", "::1",
+        "[::1]:8443",
+      ]),
+    )
+    == []
+}
