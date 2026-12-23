@@ -128,6 +128,12 @@ pub fn token_requests(provider: Provider) -> Int
 @external(erlang, "hellhound_test_provider", "set_introspection_expiry")
 pub fn set_introspection_expiry(provider: Provider, expires_at: Int) -> Nil
 
+@external(erlang, "hellhound_test_provider", "set_introspection_expiry")
+pub fn set_fractional_introspection_expiry(
+  provider: Provider,
+  expires_at: Float,
+) -> Nil
+
 @external(erlang, "hellhound_test_provider", "set_claims")
 pub fn set_claims(provider: Provider, claims: Dict(String, String)) -> Nil
 
