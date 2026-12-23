@@ -229,6 +229,11 @@ pub fn exchange_outcomes_are_classified_test() {
     #(support.MalformedJson, same, Error(hellhound.ExchangeOutcomeUnknown)),
     #(support.OmitAccessToken, same, Error(hellhound.ExchangeOutcomeUnknown)),
     #(
+      support.TokenField("access_token", ""),
+      same,
+      Error(hellhound.ExchangeOutcomeUnknown),
+    ),
+    #(
       support.OmitIdToken,
       same,
       Error(hellhound.IdentityRejected(hellhound.MissingIdToken)),
@@ -389,7 +394,6 @@ pub fn max_age_requires_recent_authentication_test() {
   support.provider_stop(provider)
 }
 
-/// An `auth_time` in the future is not a recent authentication.
 /// A provider may send its times with a fraction (RFC 7519 §2).
 pub fn fractional_token_times_complete_a_login_test() {
   let provider = support.provider_start(support.Standard)
@@ -420,6 +424,7 @@ pub fn fractional_token_times_complete_a_login_test() {
   support.provider_stop(provider)
 }
 
+/// An `auth_time` in the future is not a recent authentication.
 pub fn future_authentication_time_fails_max_age_test() {
   let provider = support.provider_start(support.Standard)
   support.set_int_claims(
