@@ -273,10 +273,6 @@ pub type Decision {
   Denied
   /// Nothing was decided: deny this request and keep the session.
   TryAgainLater
-  /// Refreshed tokens are still not confirmed in custody: deny this request,
-  /// keep the value, and pass it to `hellhound.recover_refresh` again. It is
-  /// the only copy of those tokens.
-  Recovering(hellhound.RefreshRecovery)
   /// The session was ended: send the person to sign in.
   SignInAgain
   /// An operator must act: deny, keep the session, and alert.
@@ -319,11 +315,9 @@ fn denied(
   error: hellhound.SessionError,
 ) -> Decision {
   case hellhound.session_error_action(error), error {
-    // Publication was not confirmed. Recover it, without another provider
-    // call; the next request reads the renewed claims.
-    hellhound.Recover, hellhound.RefreshUnconfirmed(recovery) ->
-      recover(client, recovery, 3)
-    hellhound.Recover, _ | hellhound.RetryLater, _ -> TryAgainLater
+    // This includes `RefreshInProgress`: Hellhound keeps the new tokens and
+    // saves them, or gives them up. No session error asks to `Recover`.
+    hellhound.RetryLater, _ | hellhound.Recover, _ -> TryAgainLater
     // The session cannot be used again (its refresh token is revoked or
     // quarantined, or it is gone): end it before redirecting.
     hellhound.Reauthenticate, _ ->
@@ -345,23 +339,6 @@ fn denied(
       hellhound.ClaimsNotRenewed(hellhound.NotReturned)
     -> Misconfigured
     hellhound.FixConfiguration, _ | hellhound.RejectRequest, _ -> Misconfigured
-  }
-}
-
-/// Until custody confirms the publication, the refreshed tokens exist only
-/// in the recovery value. Each unconfirmed attempt returns the value to pass
-/// to the next one. A request cannot wait for ever, so after a few attempts
-/// the value is handed to the caller, which keeps it and tries again.
-fn recover(
-  client: hellhound.Client,
-  recovery: hellhound.RefreshRecovery,
-  attempts: Int,
-) -> Decision {
-  case hellhound.recover_refresh(client, recovery) {
-    Error(hellhound.RefreshUnconfirmed(next)) if attempts > 1 ->
-      recover(client, next, attempts - 1)
-    Error(hellhound.RefreshUnconfirmed(next)) -> Recovering(next)
-    _ -> TryAgainLater
   }
 }
 

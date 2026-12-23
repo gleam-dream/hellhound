@@ -299,12 +299,7 @@ fn refresh(request: Request, context: Context) -> Response {
   case session(request, context) {
     Error(Nil) -> wisp.redirect("/")
     Ok(s) -> {
-      let refreshed = case hellhound.refresh(context.client, s) {
-        Error(hellhound.RefreshUnconfirmed(recovery)) ->
-          hellhound.recover_refresh(context.client, recovery)
-        other -> other
-      }
-      let outcome = case refreshed {
+      let outcome = case hellhound.refresh(context.client, s) {
         Ok(access) ->
           case hellhound.userinfo(context.client, access.session) {
             Ok(_) | Error(hellhound.UserinfoNotSupported) -> "completed"
@@ -313,8 +308,7 @@ fn refresh(request: Request, context: Context) -> Response {
         Error(error) ->
           case hellhound.session_error_action(error) {
             hellhound.Reauthenticate -> "reauthenticate"
-            hellhound.RetryLater -> "retry-later"
-            hellhound.Recover -> "unresolved"
+            hellhound.RetryLater | hellhound.Recover -> "retry-later"
             hellhound.FixConfiguration | hellhound.RejectRequest -> "error"
           }
       }
