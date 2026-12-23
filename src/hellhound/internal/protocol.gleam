@@ -4,6 +4,7 @@
 
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/float
 import gleam/list
 import gleam/option.{type Option}
 import gleam/result
@@ -55,7 +56,7 @@ pub type IdToken {
 
 pub type TokenResponse {
   TokenResponse(
-    access_token: Option(String),
+    access_token: String,
     token_type: String,
     expires_in: Option(Int),
     refresh_token: Option(String),
@@ -99,9 +100,15 @@ pub fn string_claim(claims: Dynamic, name: String) -> Option(String) {
   |> option.from_result
 }
 
-pub fn int_claim(claims: Dynamic, name: String) -> Option(Int) {
-  decode.run(claims, decode.at([name], decode.int))
+/// A time claim, in whole seconds.
+pub fn time_claim(claims: Dynamic, name: String) -> Option(Int) {
+  decode.run(claims, decode.at([name], numeric_date()))
   |> option.from_result
+}
+
+/// A NumericDate (RFC 7519 §2). A fraction is dropped.
+pub fn numeric_date() -> decode.Decoder(Int) {
+  decode.one_of(decode.int, [decode.map(decode.float, float.truncate)])
 }
 
 pub fn audiences(claims: Dynamic) -> List(String) {

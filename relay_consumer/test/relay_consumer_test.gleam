@@ -1,4 +1,4 @@
-//// The README recipe, run through Relay's `admit` and `challenge` against
+//// `src/recipe.gleam`, run through Relay's `admit` and `challenge` against
 //// Hellhound's test provider: every refusal gets the challenge Relay owes it.
 
 import gleam/erlang/process

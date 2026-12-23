@@ -59,16 +59,6 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: experimental-features = nix-command flakes
-      - name: Record source revisions
-        run: |
-          mkdir -p build/ci
-          {
-            git rev-parse HEAD
-            for manifest in manifest.toml consumer/manifest.toml relay_consumer/manifest.toml integrations/hellhound_postgres/manifest.toml; do
-              printf '\n%s\n' "$manifest"
-              cat "$manifest"
-            done
-          } > build/ci/revisions.txt
       - uses: ./hellhound/.github/actions/dependencies
         with:
           scope: provider-${{ matrix.suite }}
@@ -79,20 +69,14 @@ jobs:
         run: nix develop --command python3 scripts/prepare-dependencies.py consumer
       - name: Record browser identity
         if: matrix.suite == 'browser'
-        run: google-chrome --version | tee build/ci/browser-version.txt
+        run: google-chrome --version
       - name: Run disposable provider suite
         env:
           SUITE: ${{ matrix.suite }}
         run: |
           set -o pipefail
+          mkdir -p build/ci
           nix develop -c scripts/provider-check "$SUITE" 2>&1 | tee "build/ci/provider-$SUITE.log"
-      - name: Collect container diagnostics
-        if: always() && (matrix.suite == 'keycloak' || matrix.suite == 'interop' || matrix.suite == 'browser')
-        env:
-          SUITE: ${{ matrix.suite }}
-        run: |
-          docker ps -a > build/ci/containers.txt
-          docker images --digests > build/ci/images.txt
       - name: Retain provider evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

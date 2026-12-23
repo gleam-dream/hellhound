@@ -209,6 +209,7 @@ pub fn uncertain_and_invalid_refresh_outcomes_quarantine_test() {
     #(support.Status(503, "temporarily_unavailable"), "provider"),
     #(support.Close, "provider"),
     #(support.MalformedJson, "RefreshResponseMalformed"),
+    #(support.OmitAccessToken, "RefreshResponseMalformed"),
     // Tokens Hellhound cannot use as Bearer tokens, or a negative lifetime.
     #(support.TokenField("token_type", "DPoP"), "RefreshResponseMalformed"),
     #(support.TokenIntField("expires_in", -5), "RefreshResponseMalformed"),
@@ -287,6 +288,49 @@ fn durable_settings(
     |> config.with_custody_store(custody)
     |> config.with_sealing_key(faults.sealing_key())
   #(settings, control)
+}
+
+/// A sealing key is rotated by restarting with a new current key and the old
+/// one still readable: sessions sealed before the rotation go on, and what is
+/// sealed after it needs the new key.
+pub fn a_rotated_sealing_key_keeps_sessions_test() {
+  let provider = support.provider_start(support.Standard)
+  let #(custody, _) = faults.memory()
+  let old = faults.sealing_key()
+  let new = faults.sealing_key()
+  let started = fn(with_keys: fn(config.Config) -> config.Config) {
+    settings(provider)
+    |> config.with_custody_store(custody)
+    |> with_keys
+    |> start
+  }
+  let before = started(config.with_sealing_key(_, old))
+  let session = logged_in(provider, before)
+  let reference = hellhound.session_reference(session)
+  hellhound.stop(before)
+
+  let without = started(config.with_sealing_key(_, new))
+  assert hellhound.restore_session(without, reference)
+    == Error(hellhound.SessionRecordUnreadable)
+  hellhound.stop(without)
+
+  let rotated =
+    started(config.with_sealing_keys(_, current: new, previous: [old]))
+  let assert Ok(session) = hellhound.restore_session(rotated, reference)
+  let assert Ok(_) = hellhound.refresh(rotated, session)
+  hellhound.stop(rotated)
+
+  // A node that only learned to read the new key opens what it sealed.
+  let learning =
+    started(config.with_sealing_keys(_, current: old, previous: [new]))
+  let assert Ok(_) = hellhound.restore_session(learning, reference)
+  hellhound.stop(learning)
+
+  // The refresh sealed the record again, under the current key.
+  let after = started(config.with_sealing_key(_, new))
+  let assert Ok(_) = hellhound.restore_session(after, reference)
+  hellhound.stop(after)
+  support.provider_stop(provider)
 }
 
 pub fn lost_publication_acknowledgement_recovers_without_provider_test() {
@@ -690,6 +734,19 @@ pub fn introspection_checks_exp_strictly_test() {
   support.clock_set(clock, expires_at - 1)
   let assert Ok(hellhound.ActiveToken(_)) =
     hellhound.introspect(client, "active-token")
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// `exp` is a NumericDate, which may have a fraction (RFC 7662, RFC 7519).
+pub fn introspection_reads_a_fractional_exp_test() {
+  let provider = support.provider_start(support.Standard)
+  support.set_fractional_introspection_expiry(provider, 2_000_000_000.5)
+  let clock = support.clock_new(1_999_999_999)
+  let client = start(settings(provider) |> with_clock(clock))
+  let assert Ok(hellhound.ActiveToken(info)) =
+    hellhound.introspect(client, "active-token")
+  assert info.expires_at == Some(timestamp.from_unix_seconds(2_000_000_000))
   hellhound.stop(client)
   support.provider_stop(provider)
 }

@@ -1,6 +1,7 @@
 //// ID-token and userinfo verification edge cases. Tokens are minted by
 //// erlang-jose, independently of gose.
 
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -110,4 +111,17 @@ pub fn clock_tolerance_covers_iat_and_nbf_but_not_exp_test() {
   assert check([#("nbf", json.int(now() + 10))]) == "not_yet_valid"
   assert check([#("exp", json.int(now() - 1))]) == "expired"
   assert check([#("exp", json.int(now()))]) == "expired"
+}
+
+/// RFC 7519 §2 allows a time with a fraction; it counts as its whole second.
+pub fn fractional_times_are_read_test() {
+  let at = fn(offset) { json.float(int.to_float(now() + offset) +. 0.5) }
+  let times = [
+    #("iat", at(0)),
+    #("exp", at(300)),
+    #("nbf", at(0)),
+  ]
+  assert reason(verify("RS256", "{}", claims(times), None)) == "ok"
+  assert reason(verify("RS256", "{}", claims([#("exp", at(-1))]), None))
+    == "expired"
 }

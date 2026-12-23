@@ -7,7 +7,7 @@
 //
 // Control API (test-only, same TLS listener):
 //   POST /__control/reset
-//   POST /__control/next   {grant, idToken?, omitIdToken?, status?, delayMs?, dropRefreshToken?}
+//   POST /__control/next   {grant, idToken?, omitIdToken?, delayMs?, dropRefreshToken?}
 //        applies once to the next token response of that grant type
 //   GET  /__control/log    token-endpoint requests observed so far
 import https from "node:https";
@@ -336,16 +336,8 @@ async function mutateIdToken(idToken, kind, accessToken) {
         opRsa.privateKey,
       );
     }
-    case "changed_sub":
-      return sign({ ...claims, sub: "someone-else" }, rs, opRsa.privateKey);
     case "changed_nonce":
       return sign({ ...claims, nonce: "changed-nonce" }, rs, opRsa.privateKey);
-    case "changed_auth_time":
-      return sign(
-        { ...claims, auth_time: (claims.auth_time ?? now) - 1000 },
-        rs,
-        opRsa.privateKey,
-      );
     case "encrypted_unsigned": {
       const enc = await jose.generateKeyPair("RSA-OAEP", { extractable: true });
       return new jose.EncryptJWT(claims)
@@ -367,7 +359,6 @@ async function applyAction(ctx, action) {
     );
   if (action.omitIdToken) delete body.id_token;
   if (action.dropRefreshToken) delete body.refresh_token;
-  if (action.status) ctx.status = action.status;
   if (action.delayMs) await new Promise((r) => setTimeout(r, action.delayMs));
 }
 

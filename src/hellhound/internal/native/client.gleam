@@ -315,7 +315,7 @@ fn token_response(
         jose.verify_id_token(
           token,
           keys,
-          expectations(client, nonce, raw.access_token),
+          expectations(client, nonce, Some(raw.access_token)),
         )
       })
       |> result.map(fn(claims) { Some(protocol.IdToken(token:, claims:)) })
@@ -369,7 +369,7 @@ fn verify_with_refresh(
 
 type RawToken {
   RawToken(
-    access_token: Option(String),
+    access_token: String,
     token_type: String,
     expires_in: Option(Int),
     refresh_token: Option(String),
@@ -405,7 +405,7 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
         _ -> decode.failure("Bearer", "token_type")
       }
     })
-  use access_token <- decode.optional_field("access_token", None, opt_string)
+  use access_token <- decode.field("access_token", decode.string)
   use token_type <- decode.optional_field("token_type", "Bearer", bearer)
   use expires_in <- decode.optional_field("expires_in", None, expires)
   use refresh_token <- decode.optional_field("refresh_token", None, opt_string)
@@ -495,7 +495,7 @@ fn introspection_decoder(body: Dynamic) -> decode.Decoder(Introspected) {
     False -> decode.success(protocol.Inactive)
     True -> {
       let opt_string = decode.optional(decode.string)
-      let opt_int = decode.optional(decode.int)
+      let time = decode.optional(protocol.numeric_date())
       let audiences =
         decode.one_of(decode.map(decode.string, list.wrap), [
           decode.list(decode.string),
@@ -505,9 +505,9 @@ fn introspection_decoder(body: Dynamic) -> decode.Decoder(Introspected) {
       use username <- decode.optional_field("username", None, opt_string)
       use scopes <- decode.optional_field("scope", [], scopes_decoder())
       use audiences <- decode.optional_field("aud", [], audiences)
-      use expires_at <- decode.optional_field("exp", None, opt_int)
-      use issued_at <- decode.optional_field("iat", None, opt_int)
-      use not_before <- decode.optional_field("nbf", None, opt_int)
+      use expires_at <- decode.optional_field("exp", None, time)
+      use issued_at <- decode.optional_field("iat", None, time)
+      use not_before <- decode.optional_field("nbf", None, time)
       use token_type <- decode.optional_field("token_type", None, opt_string)
       use issuer <- decode.optional_field("iss", None, opt_string)
       decode.success(protocol.Active(

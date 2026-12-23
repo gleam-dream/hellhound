@@ -3,13 +3,16 @@
 //// recovery and the login bound. Every provider request crosses Hellhound's real TLS transport.
 
 import gleam/dict
+import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/http
 import gleam/http/request.{type Request}
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import gleam/uri
 import hellhound
 import hellhound/config
@@ -224,6 +227,7 @@ pub fn exchange_outcomes_are_classified_test() {
     #(support.Delay(1500), short, Error(hellhound.ExchangeOutcomeUnknown)),
     #(support.Close, same, Error(hellhound.ExchangeOutcomeUnknown)),
     #(support.MalformedJson, same, Error(hellhound.ExchangeOutcomeUnknown)),
+    #(support.OmitAccessToken, same, Error(hellhound.ExchangeOutcomeUnknown)),
     #(
       support.OmitIdToken,
       same,
@@ -386,6 +390,36 @@ pub fn max_age_requires_recent_authentication_test() {
 }
 
 /// An `auth_time` in the future is not a recent authentication.
+/// A provider may send its times with a fraction (RFC 7519 §2).
+pub fn fractional_token_times_complete_a_login_test() {
+  let provider = support.provider_start(support.Standard)
+  let now = support.now_seconds()
+  let half_past = fn(second) { dynamic.float(int.to_float(second) +. 0.5) }
+  support.set_json_claims(
+    provider,
+    dict.from_list([
+      #("iat", half_past(now - 1)),
+      #("exp", half_past(now + 300)),
+      #("auth_time", half_past(now - 10)),
+    ]),
+  )
+  let client = start(settings(provider))
+  let assert Ok(redirect) =
+    hellhound.begin_login(
+      client,
+      hellhound.LoginOptions(
+        ..hellhound.default_login(),
+        max_age: Some(duration.minutes(5)),
+      ),
+    )
+  let assert Ok(session) =
+    hellhound.complete_login(client, authorize(provider, redirect, "a-code"))
+  assert hellhound.authentication_time(hellhound.session_identity(session))
+    == Some(timestamp.from_unix_seconds(now - 10))
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
 pub fn future_authentication_time_fails_max_age_test() {
   let provider = support.provider_start(support.Standard)
   support.set_int_claims(
@@ -695,6 +729,73 @@ pub fn denial_codes_are_closed_test() {
   assert deny("made_up")
     == Error(hellhound.ProviderDenied(hellhound.OtherDenial))
   assert support.token_requests(provider) == 0
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// A response that names another issuer is a mix-up (RFC 9207): the code is not
+/// sent anywhere, and the login stays usable.
+pub fn a_callback_from_another_issuer_is_refused_test() {
+  let provider = support.provider_start(support.Standard)
+  let client = start(settings(provider))
+  let assert Ok(redirect) =
+    hellhound.begin_login(client, hellhound.default_login())
+  let genuine = authorize(provider, redirect, "mix-up-code")
+  let from = fn(issuer) {
+    callback(redirect, [
+      #("code", "mix-up-code"),
+      #("state", param(hellhound.login_url(redirect), "state")),
+      #("iss", issuer),
+    ])
+  }
+  let refused =
+    Error(hellhound.CallbackRejected(hellhound.CallbackIssuerMismatch))
+  assert hellhound.complete_login(client, from("https://evil.example"))
+    == refused
+  // Compared as text: a trailing slash names another issuer.
+  assert hellhound.complete_login(
+      client,
+      from(support.provider_issuer(provider) <> "/"),
+    )
+    == refused
+  assert support.token_requests(provider) == 0
+  let assert Ok(_) = hellhound.complete_login(client, genuine)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+pub fn malformed_callbacks_are_refused_before_the_exchange_test() {
+  let provider = support.provider_start(support.Standard)
+  let client = start(settings(provider))
+  let assert Ok(redirect) =
+    hellhound.begin_login(client, hellhound.default_login())
+  let genuine = authorize(provider, redirect, "a-code")
+  let query = option.unwrap(genuine.query, "")
+  let state = "state=" <> param(hellhound.login_url(redirect), "state")
+  let cases = [
+    #(query <> "&code=a-code", hellhound.DuplicateCallbackParameter),
+    #(query <> "&error=access_denied", hellhound.AmbiguousCallback),
+    #("code=&" <> state, hellhound.EmptyCode),
+    #(state, hellhound.MissingCode),
+    #("code=abc", hellhound.MissingState),
+    #("state=%zz&code=1", hellhound.CallbackEncodingInvalid),
+    #(string.repeat("a", 20_000), hellhound.CallbackTooLarge),
+  ]
+  list.each(cases, fn(c) {
+    assert hellhound.complete_login(
+        client,
+        support.query_callback(redirect, c.0),
+      )
+      == Error(hellhound.CallbackMalformed(c.1))
+  })
+  // A form-post body is refused while query mode is configured.
+  assert hellhound.complete_login(
+      client,
+      support.form_callback(redirect, query),
+    )
+    == Error(hellhound.CallbackMalformed(hellhound.UnexpectedResponseMode))
+  assert support.token_requests(provider) == 0
+  let assert Ok(_) = hellhound.complete_login(client, genuine)
   hellhound.stop(client)
   support.provider_stop(provider)
 }

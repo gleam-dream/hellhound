@@ -149,10 +149,7 @@ pub fn new(config: Config) -> Result(Client, StartError) {
       },
       pool: transport.new_pool(),
     )
-  let keys = case config.sealing_key {
-    Some(key) -> sealed.keys(key, config.previous_sealing_keys)
-    None -> sealed.ephemeral()
-  }
+  let keys = option.lazy_unwrap(config.sealing_keys, sealed.ephemeral)
   let timeout = config.store_timeout_ms
   let custody_port = case config.custody_store, names.memory_custody {
     Some(store), _ -> port.Port(store:, timeout_ms: timeout)
@@ -1524,7 +1521,7 @@ fn accept_identity(
   use _ <- result.try(case material.max_age {
     None -> Ok(Nil)
     Some(max_age) ->
-      case protocol.int_claim(claims, "auth_time") {
+      case protocol.time_claim(claims, "auth_time") {
         Some(auth_time) -> {
           let age = client.settings.clock() - auth_time
           // A future authentication time is not a recent authentication,
@@ -1537,10 +1534,6 @@ fn accept_identity(
         }
         None -> Error(AuthenticationTooOld)
       }
-  })
-  use _ <- result.try(case response.access_token {
-    Some(_) -> Ok(Nil)
-    None -> Error(MalformedIdToken)
   })
   // The verified payload, exactly as signed, is what custody seals.
   use claims_json <- result.try(
@@ -1631,7 +1624,7 @@ pub fn preferred_username(identity: VerifiedIdentity) -> Option(String) {
 /// `auth_time` of the login, when the provider included it. Read from the
 /// login claims: a refresh never changes it.
 pub fn authentication_time(identity: VerifiedIdentity) -> Option(Timestamp) {
-  protocol.int_claim(redacted.reveal(identity.login), "auth_time")
+  protocol.time_claim(redacted.reveal(identity.login), "auth_time")
   |> option.map(timestamp.from_unix_seconds)
 }
 
@@ -1699,7 +1692,7 @@ fn identity_of(entry: custody.Entry) -> Result(VerifiedIdentity, SessionError) {
 /// claim; a record without it reads as issued at the epoch, which is past
 /// every bound.
 fn claims_issued_at(identity: VerifiedIdentity) -> Int {
-  protocol.int_claim(redacted.reveal(identity.claims), "iat")
+  protocol.time_claim(redacted.reveal(identity.claims), "iat")
   |> option.unwrap(0)
 }
 
@@ -1756,7 +1749,7 @@ fn install(
   let now = client.settings.clock()
   let tokens =
     custody.Tokens(
-      access_token: option.unwrap(response.access_token, ""),
+      access_token: response.access_token,
       token_type: response.token_type,
       expires_at: option.map(response.expires_in, fn(s) { now + s }),
       refresh_token: response.refresh_token,
@@ -1778,7 +1771,7 @@ fn install(
       identity: sealed_identity,
       evidence: custody.Evidence(
         nonce: material.nonce,
-        auth_time: protocol.int_claim(
+        auth_time: protocol.time_claim(
           redacted.reveal(identity.claims),
           "auth_time",
         ),
@@ -2029,8 +2022,9 @@ pub type SessionError {
   /// returned new tokens, the error is `RefreshUnconfirmed` instead.
   SessionStoreUnavailable
   /// The stored session did not open (tampering, or an unknown sealing
-  /// key). An operator must act: the record is kept, and `logout` would
-  /// delete it.
+  /// key). An operator must act, for example by giving the client the missing
+  /// key again. The record is kept until it expires: `logout` cannot open it
+  /// either, and answers `LogoutStoreUnavailable`.
   SessionRecordUnreadable
   /// The session has no access token.
   SessionHasNoAccessToken
@@ -2849,10 +2843,6 @@ fn refreshed_update(
   dispatch: custody.Dispatch,
   response: protocol.TokenResponse,
 ) -> Result(custody.Update, RefreshValidationError) {
-  use access <- result.try(case response.access_token {
-    Some(token) -> Ok(token)
-    None -> Error(RefreshResponseMalformed)
-  })
   let client_id = client.settings.client_id
   use id_token <- result.try(case response.id_token {
     Some(id_token) -> {
@@ -2885,7 +2875,7 @@ fn refreshed_update(
       })
       use _ <- result.try(
         case
-          protocol.int_claim(claims, "auth_time"),
+          protocol.time_claim(claims, "auth_time"),
           dispatch.evidence.auth_time
         {
           Some(new), Some(old) if new != old ->
@@ -2910,7 +2900,7 @@ fn refreshed_update(
   })
   let now = client.settings.clock()
   Ok(custody.Update(
-    access_token: access,
+    access_token: response.access_token,
     token_type: response.token_type,
     expires_at: option.map(response.expires_in, fn(s) { now + s }),
     refresh_token: case response.refresh_token {
@@ -3005,7 +2995,7 @@ pub fn session_error_action(error: SessionError) -> Action {
     SessionNotFound | SessionLost -> Reauthenticate
     // The record is there and this node cannot open it, which an unknown
     // sealing key causes for every session at once. Signing in again would
-    // delete records that the right key still opens.
+    // abandon sessions that the right key still opens.
     SessionRecordUnreadable -> FixConfiguration
     SessionHasNoAccessToken | RefreshTokenUnavailable | RefreshRevoked ->
       Reauthenticate
@@ -3174,15 +3164,17 @@ pub fn client_credentials(
   )
   let now = client.settings.clock()
   case native.client_credentials(client.backend, scopes) {
-    Ok(protocol.TokenResponse(access_token: Some(token), ..) as response) ->
+    Ok(response) ->
       Ok(ClientToken(
-        access_token: new_access_token(token, response.token_type),
+        access_token: new_access_token(
+          response.access_token,
+          response.token_type,
+        ),
         expires_at: option.map(response.expires_in, fn(s) {
           timestamp.from_unix_seconds(now + s)
         }),
         scopes: response.scopes,
       ))
-    Ok(_) -> Error(ClientCredentialsOutcomeUnknown)
     Error(failure) ->
       Error(case failure {
         protocol.NotReady
