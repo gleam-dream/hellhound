@@ -124,7 +124,7 @@ No session error has the action `Recover` any more. Keep the branch for logins: 
 
 **Give a shutdown enough time.** `stop` now lets a refresh under way finish. That takes up to 56 s with the default timeouts, and at most 76 s; without a refresh it ends as before. Many platforms kill a program 30 s after they ask it to stop. Then the new tokens of a refresh can still be lost, and that user signs in again after the two minutes. To avoid it, allow 60 s with the default timeouts, or 80 s with any others.
 
-**If you turned revocation off** with `SkipRevocation` at logout, that now also covers a refresh under way. Its new refresh token then stays valid at the provider until it expires.
+**If you turned revocation off** with `SkipRevocation` at logout, that now also covers a refresh under way. Its new refresh token is then neither saved nor revoked, and stays valid at the provider until it expires. The application does not receive it. `[hellhound, unsaved_tokens]` reports this as `refresh_token_left_at_logout`, and a revoked token as `revoked`.
 
 **Upgrade.** Nodes on 0.5 and 0.6 can share a store. While 0.5 nodes still run, they report a refresh of a 0.6 node as lost only after its longer time. A logout on a 0.5 node does not record `SkipRevocation`, so a refresh under way on a 0.6 node revokes.
 

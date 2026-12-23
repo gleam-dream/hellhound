@@ -419,12 +419,14 @@ pub type UnsavedOutcome {
   AccessTokenLeft
   /// As `AccessTokenLeft`, and the provider did not say when it expires.
   AccessTokenLeftWithoutLifetime
-  /// The session was logged out with `SkipRevocation`.
+  /// The session was logged out with `SkipRevocation`, so the new refresh token
+  /// was not revoked. It stays valid until it expires at the provider.
   RefreshTokenLeftAtLogout
   /// The provider has no revocation endpoint. The new refresh token stays
   /// valid until it expires there.
   RefreshTokenLeftWithoutEndpoint
-  /// The revocation was refused, or failed until the refresh had to end.
+  /// The revocation was refused, or failed until the refresh had to end. The
+  /// new refresh token can stay valid until it expires at the provider.
   RefreshTokenLeftAfterFailure
 }
 

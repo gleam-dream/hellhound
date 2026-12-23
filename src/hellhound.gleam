@@ -3374,7 +3374,10 @@ pub type RevocationPolicy {
   /// Revoke the refresh token, or the access token when the session has no
   /// refresh token. The default.
   RevokeRefreshToken
-  /// Leave the tokens valid, also those of a refresh under way.
+  /// Leave the tokens valid at the provider until they expire there. A refresh
+  /// under way then neither saves nor revokes its new refresh token. The
+  /// application does not receive that token; the telemetry event
+  /// `unsaved_tokens` reports it as `RefreshTokenLeftAtLogout`.
   SkipRevocation
 }
 

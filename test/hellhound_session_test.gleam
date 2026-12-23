@@ -14,11 +14,13 @@ import gleam/time/duration
 import gleam/time/timestamp
 import hellhound
 import hellhound/config
+import hellhound/telemetry
 import hellhound_login_test.{
   authorize, logged_in, param, settings, start, with_clock,
 }
 import hellhound_store_support as faults
 import hellhound_test_support as support
+import sinal
 
 fn refresh_token_of(provider: support.Provider) -> String {
   let assert [token] = support.refresh_tokens(provider)
@@ -888,11 +890,11 @@ pub fn a_session_that_expires_during_a_refused_refresh_gets_no_token_test() {
   assert result == Error(hellhound.SessionNotFound)
 }
 
-/// Log out while the provider issues new tokens, and return the tokens that
-/// were revoked once the refresh has ended.
+/// Log out while the provider issues new tokens. Return the tokens that were
+/// revoked once the refresh has ended, and what it reported about its own.
 fn revoked_by_a_logout_during_a_refresh(
   revocation: hellhound.RevocationPolicy,
-) -> List(String) {
+) -> #(List(String), telemetry.UnsavedOutcome) {
   let provider = support.provider_start(support.WithRevocation)
   let client = start(settings(provider))
   let session = logged_in(provider, client)
@@ -907,24 +909,41 @@ fn revoked_by_a_logout_during_a_refresh(
     support.Refresh(refresh_token_of(provider)),
     support.During(logout, support.Delay(0)),
   )
-  assert hellhound.refresh(client, session) == Error(hellhound.SessionNotFound)
-  // `stop` waits for the refresh to end.
-  hellhound.stop(client)
+  let events = process.new_subject()
+  let plan =
+    sinal.subscriptions([
+      sinal.subscription(telemetry.unsaved_tokens(), fn(_, event) {
+        process.send(events, event)
+      }),
+    ])
+  let assert Ok(_) =
+    sinal.with_subscriptions(plan, fn() {
+      assert hellhound.refresh(client, session)
+        == Error(hellhound.SessionNotFound)
+      // `stop` waits for the refresh to end.
+      hellhound.stop(client)
+    })
+  let assert Ok(telemetry.UnsavedTokens(outcome:, ..)) =
+    process.receive(events, 0)
+  assert process.receive(events, 0) == Error(Nil)
   let revoked = support.revoked_tokens(provider)
   support.provider_stop(provider)
-  revoked
+  #(revoked, outcome)
 }
 
-/// The choice at logout also covers a refresh that is under way.
+/// The choice at logout also covers a refresh that is under way. Its new
+/// refresh token is neither saved nor revoked, and the event says so.
 pub fn a_logout_that_skips_revocation_covers_a_refresh_under_way_test() {
-  assert revoked_by_a_logout_during_a_refresh(hellhound.SkipRevocation) == []
+  assert revoked_by_a_logout_during_a_refresh(hellhound.SkipRevocation)
+    == #([], telemetry.RefreshTokenLeftAtLogout)
 }
 
 /// By default the logout revokes the stored token, and the refresh its own.
 pub fn a_logout_revokes_the_tokens_of_a_refresh_under_way_test() {
-  let revoked =
+  let #(revoked, outcome) =
     revoked_by_a_logout_during_a_refresh(hellhound.RevokeRefreshToken)
   assert list.length(revoked) == 2
+  assert outcome == telemetry.UnsavedTokensRevoked
 }
 
 /// An idle session ends in custody: it can no longer be restored, and its
