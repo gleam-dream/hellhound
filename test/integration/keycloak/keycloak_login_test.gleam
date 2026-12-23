@@ -6,7 +6,6 @@ import gleam/http/request
 import gleam/list
 import gleam/option.{Some}
 import gleam/string
-import gleam/time/duration
 import gleam/uri
 import hellhound
 import hellhound/config
@@ -289,18 +288,6 @@ pub fn concurrent_tabs_keep_separate_logins_test() {
     == Some("alice@example.test")
   assert hellhound.email(hellhound.session_identity(s2))
     == Some("bob@example.test")
-  hellhound.stop(client)
-}
-
-pub fn expired_login_is_rejected_test() {
-  let client =
-    start(settings() |> config.with_login_lifetime(duration.seconds(1)))
-  let #(query, binding) = login(client, "alice")
-  let _ = support.sleep(1100)
-  support.count_reset()
-  let assert Error(hellhound.LoginExpired) =
-    hellhound.complete_login(client, support.query_callback(binding, query))
-  assert support.count("/protocol/openid-connect/token") == 0
   hellhound.stop(client)
 }
 

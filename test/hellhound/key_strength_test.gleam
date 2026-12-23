@@ -3,6 +3,7 @@
 //// client assertions, and keys not meant for signing are refused at import.
 
 import gleam/list
+import gleam/string
 import gose/jose/key_set
 import hellhound/config
 import hellhound/internal/native/provider
@@ -10,16 +11,8 @@ import hellhound_test_support as support
 
 fn key_count(jwks: List(String)) -> Int {
   let assert Ok(set) =
-    provider.parse_key_set("{\"keys\":[" <> join(jwks) <> "]}")
+    provider.parse_key_set("{\"keys\":[" <> string.join(jwks, ",") <> "]}")
   list.length(key_set.to_list(set))
-}
-
-fn join(items: List(String)) -> String {
-  case items {
-    [] -> ""
-    [one] -> one
-    [first, ..rest] -> first <> "," <> join(rest)
-  }
 }
 
 pub fn weak_rsa_verification_keys_are_ignored_test() {

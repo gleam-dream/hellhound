@@ -1,6 +1,6 @@
 %% Suite selection is explicit and must contain tests.
 -module(hellhound_test_runner).
--export([main/0, select/2]).
+-export([main/0]).
 
 main() ->
     Suite = os:getenv("HELLHOUND_SUITE", "fast"),

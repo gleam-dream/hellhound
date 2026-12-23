@@ -1,6 +1,6 @@
-//// Fault injection around a `hellhound/store.Store`: slow reads, lost write
-//// acknowledgements (the write happens, the reply is lost), outages (the store
-//// does not act), and a hook run after each read. Faults are set through a small control actor.
+//// Fault injection around a `hellhound/store.Store`: lost write
+//// acknowledgements (the write happens, the reply is lost) and outages (the
+//// store does not act). Faults are set through a small control actor.
 
 import gleam/crypto
 import gleam/erlang/process.{type Subject}
@@ -17,20 +17,14 @@ pub type Outage {
   WritesFail
 }
 
-pub type Faults {
+type Faults {
   Faults(
-    /// Delay every `get` by this many milliseconds.
-    get_delay_ms: Int,
     /// Lose the acknowledgement of the n-th `put` from now (1 = the next):
-    /// the write is applied, then the call sleeps `ack_delay_ms` and reports
-    /// `StoreOutcomeUnknown`.
+    /// the write is applied, then the call reports `StoreOutcomeUnknown`.
     lose_ack_of: Option(Int),
-    ack_delay_ms: Int,
     /// An outage that begins once this many more writes were admitted, and
     /// lasts until `end_outage`.
     outage: Option(#(Int, Outage)),
-    /// Run after each successful `get`.
-    after_get: fn() -> Nil,
     puts: Int,
   )
 }
@@ -50,16 +44,9 @@ type PutFault {
   Refuse
 }
 
-pub fn faulty(inner: Store) -> #(Store, Control) {
+fn faulty(inner: Store) -> #(Store, Control) {
   let assert Ok(started) =
-    actor.new(Faults(
-      get_delay_ms: 0,
-      lose_ack_of: None,
-      ack_delay_ms: 0,
-      outage: None,
-      after_get: fn() { Nil },
-      puts: 0,
-    ))
+    actor.new(Faults(lose_ack_of: None, outage: None, puts: 0))
     |> actor.on_message(fn(faults, message) {
       case message {
         Read(reply) -> {
@@ -96,15 +83,9 @@ pub fn faulty(inner: Store) -> #(Store, Control) {
   let store =
     store.new(
       get: fn(key) {
-        let faults = process.call(control, 1000, Read)
-        process.sleep(faults.get_delay_ms)
-        case faults.outage {
+        case process.call(control, 1000, Read).outage {
           Some(#(0, ReadsFail)) -> Error(store.StoreUnavailable)
-          _ -> {
-            let found = store.get(inner, key)
-            faults.after_get()
-            found
-          }
+          _ -> store.get(inner, key)
         }
       },
       put: fn(record, condition) {
@@ -113,8 +94,6 @@ pub fn faulty(inner: Store) -> #(Store, Control) {
           NoFault -> store.put(inner, record, condition)
           LoseAck -> {
             let _ = store.put(inner, record, condition)
-            let faults = process.call(control, 1000, Read)
-            process.sleep(faults.ack_delay_ms)
             Error(store.StoreOutcomeUnknown)
           }
         }
@@ -124,7 +103,7 @@ pub fn faulty(inner: Store) -> #(Store, Control) {
   #(store, control)
 }
 
-pub fn set(control: Control, change: fn(Faults) -> Faults) -> Nil {
+fn set(control: Control, change: fn(Faults) -> Faults) -> Nil {
   process.send(control, Change(change))
   // Make the change visible before the caller goes on.
   let _ = process.call(control, 1000, Read)

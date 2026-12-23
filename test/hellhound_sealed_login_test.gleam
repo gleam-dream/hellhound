@@ -225,6 +225,9 @@ pub fn expired_login_cookie_is_refused_test() {
   assert hellhound.complete_login(client, request)
     == Error(hellhound.LoginExpired)
   assert support.token_requests(provider) == 0
+  // The same request completes in the last second of the lifetime.
+  support.clock_set(clock, base + 59)
+  let assert Ok(_) = hellhound.complete_login(client, request)
   hellhound.stop(client)
   support.provider_stop(provider)
 }

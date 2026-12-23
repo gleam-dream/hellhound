@@ -6,7 +6,7 @@
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{Some}
 import gleam/set
 import gleam/string
 import gleam/time/duration
@@ -932,7 +932,6 @@ pub fn a_closed_connection_reports_receive_failed_test() {
         reason: hellhound.ReceiveFailed,
       )),
     )
-  let _ = None
   hellhound.stop(client)
   support.provider_stop(provider)
 }

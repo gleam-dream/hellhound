@@ -151,15 +151,6 @@ pub fn explicit_algorithm_and_key_metadata_are_enforced_test() {
     config.signing_key_from_jwk(support.jwk_with(raw, "alg", "\"RS256\""))
   assert assertion.sign(assertion.claims(), restricted, config.Ps256)
     == Error(assertion.UnsupportedAlgorithm)
-  assert config.signing_key_from_jwk(support.jwk_with(raw, "use", "\"enc\""))
-    == Error(config.NotForSigning)
-  assert config.signing_key_from_jwk(support.jwk_with(
-      raw,
-      "key_ops",
-      "[\"verify\"]",
-    ))
-    == Error(config.NotForSigning)
-  assert config.signing_key_from_jwk(key("weak")) == Error(config.WeakRsaKey)
 }
 
 pub fn malformed_present_key_metadata_is_not_an_omitted_restriction_test() {

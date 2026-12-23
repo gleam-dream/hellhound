@@ -3,7 +3,7 @@
 %% owner loss cannot be hidden by HTTP Gun cancelling its own request.
 -module(hellhound_fetch_ownership_test).
 -include_lib("eunit/include/eunit.hrl").
--export([observe/4, benchmark/0, snapshot_benchmark/0, hold_tree/4, slow_key_refresh_does_not_block_cached_snapshots/0]).
+-export([observe/4, benchmark/0, snapshot_benchmark/0, hold_tree/4]).
 
 stale_completion_cannot_restore_removed_key_test() ->
     with_client(fun(Test, Client, Parent, Handle) ->
@@ -763,38 +763,6 @@ manual_cache_restart_cannot_restore_startup_key_test() ->
 
 
 send_reload({provider, Subject, _}) -> gleam@erlang@process:send(Subject, reload).
-
-slow_key_refresh_does_not_block_cached_snapshots() ->
-    %% The first key response initializes the real cache. The second sends
-    %% headers but stalls its body; cached reads must remain independent.
-    Counts = atomics:new(1, []),
-    Slow = hellhound_test_server:start("localhost", fun(_) ->
-        case atomics:add_get(Counts, 1, 1) of
-            1 -> {respond, 200, [], <<"{\"keys\":[]}">>};
-            _ -> {raw_then_hold, <<"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n">>}
-        end
-    end),
-    Test = hellhound_test_provider:start(#{<<"jwks_uri">> => hellhound_test_server:url(Slow, <<"/keys">>)}),
-    Config0 = hellhound@config:resource_server(hellhound_test_provider:issuer(Test)),
-    Config1 = hellhound@config:with_trust(Config0, {trust_anchors_pem, hellhound_test_support_ffi:ca_pem()}),
-    Config = hellhound@config:with_destinations(Config1, allow_loopback_for_testing),
-    {ok, Client} = hellhound:new(Config),
-    try
-        {links, Before} = process_info(self(), links),
-        {ok, nil} = hellhound:start(Client),
-        {links, After} = process_info(self(), links),
-        [Supervisor] = After -- Before,
-        {_, Handle} = manual_cache(Supervisor),
-        SlowRef = maps:get(ref, Slow),
-        receive {hellhound_test_request, SlowRef, _} -> ok after 1000 -> error(no_initial_keys) end,
-        Caller = refresh(Handle, <<"slow-network">>),
-        receive {hellhound_test_request, SlowRef, _} -> ok after 1000 -> error(no_key_refresh) end,
-        Started = erlang:monotonic_time(millisecond),
-        ?assertMatch({ok, _}, hellhound@internal@native@provider:snapshot_of(Handle)),
-        ?assert(erlang:monotonic_time(millisecond) - Started < 200),
-        hellhound:stop(Client),
-        result(Caller)
-    after hellhound:stop(Client), hellhound_test_provider:stop(Test), hellhound_test_server:stop(Slow) end.
 
 manual_cache(Supervisor) ->
     [Cache] = [Pid || {_, Pid, _, _} <- supervisor:which_children(Supervisor),

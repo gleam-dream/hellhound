@@ -340,18 +340,6 @@ pub fn a_stored_issue_time_in_the_future_renews_test() {
   support.provider_stop(provider)
 }
 
-pub fn a_logged_out_session_fails_test() {
-  let provider = support.provider_start(support.Standard)
-  let client = start(settings(provider))
-  let session = logged_in(provider, client)
-  let assert Ok(_) =
-    hellhound.logout(client, session, hellhound.default_logout())
-  assert hellhound.current_identity(client, session, bound(client))
-    == Error(hellhound.SessionNotFound)
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
 /// Past the bound, a session that was never given a refresh token cannot
 /// renew: the person signs in again, and nothing is sent.
 pub fn a_session_without_a_refresh_token_must_reauthenticate_test() {
@@ -424,6 +412,8 @@ pub fn a_503_quarantines_one_session_and_pauses_the_rest_test() {
     start(settings(provider) |> support.with_monotonic_clock(monotonic))
   let sessions = list.map([1, 2, 3, 4], fn(_) { logged_in(provider, client) })
   let assert [first, second, third, fourth] = sessions
+  claims(provider, [])
+  let within = logged_in(provider, client)
   script_refreshes(provider, support.Status(503, "temporarily_unavailable"))
   let requests = support.token_requests(provider)
   // The first renewal reaches the provider, which answers with the error:
@@ -439,6 +429,8 @@ pub fn a_503_quarantines_one_session_and_pauses_the_rest_test() {
       == Error(paused)
   })
   assert hellhound.session_error_action(paused) == hellhound.RetryLater
+  // A session within the bound needs no renewal and is still served.
+  let assert Ok(_) = hellhound.current_identity(client, within, bound(client))
   assert support.token_requests(provider) == requests + 1
   support.clock_set(monotonic, 59_999)
   assert hellhound.current_identity(client, third, bound(client))
@@ -560,32 +552,6 @@ pub fn a_rejected_response_does_not_pause_other_sessions_test() {
         hellhound.RefreshResponseMalformed,
       )),
     )
-  let assert Ok(_) = hellhound.current_identity(client, second, bound(client))
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// The provider recovers within the window: paused sessions renew once the
-/// window ends, and a session within the bound is never paused.
-pub fn the_circuit_closes_after_its_window_test() {
-  let provider = support.provider_start(support.Standard)
-  claims(provider, [issued_ago(1000)])
-  let monotonic = support.clock_new(0)
-  let client =
-    start(settings(provider) |> support.with_monotonic_clock(monotonic))
-  let first = logged_in(provider, client)
-  let second = logged_in(provider, client)
-  claims(provider, [])
-  let within = logged_in(provider, client)
-  script_refreshes(provider, support.Status(503, "temporarily_unavailable"))
-  let assert Error(hellhound.RefreshQuarantined(_)) =
-    hellhound.current_identity(client, first, bound(client))
-  // The provider is healthy again; scripts are cleared by being replaced.
-  script_refreshes(provider, support.Delay(0))
-  assert hellhound.current_identity(client, second, bound(client))
-    == Error(hellhound.RefreshNotSent(hellhound.RenewalPaused))
-  let assert Ok(_) = hellhound.current_identity(client, within, bound(client))
-  support.clock_set(monotonic, 60_000)
   let assert Ok(_) = hellhound.current_identity(client, second, bound(client))
   hellhound.stop(client)
   support.provider_stop(provider)

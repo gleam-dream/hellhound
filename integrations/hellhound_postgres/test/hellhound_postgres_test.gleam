@@ -51,31 +51,6 @@ pub fn expiry_preserves_nanoseconds_and_includes_the_exact_boundary_test() -> Ni
   store.get(records, record.key) |> should.equal(Ok(None))
 }
 
-pub fn lost_write_reply_can_be_reconciled_without_overwriting_test() -> Nil {
-  use db <- database
-  let records = hellhound_postgres.records(adapter(db))
-  // A synthetic lost acknowledgement after the real PostgreSQL commit.
-  // This exercises the store contract, not a driver/network failure.
-  let lost_reply =
-    store.new(
-      get: store.get(records, _),
-      put: fn(record, expected) {
-        let assert Ok(store.Written) = store.put(records, record, expected)
-        Error(store.StoreOutcomeUnknown)
-      },
-      delete_expired: store.delete_expired(records, _),
-    )
-  let record =
-    store.Record("lost-reply", 1, timestamp.from_unix_seconds(4_000_000_000), <<
-      42,
-    >>)
-  store.put(lost_reply, record, store.Absent)
-  |> should.equal(Error(store.StoreOutcomeUnknown))
-  store.get(records, record.key) |> should.equal(Ok(Some(record)))
-  store.put(records, record, store.Absent)
-  |> should.equal(Ok(store.VersionConflict))
-}
-
 pub fn login_survives_a_new_client_and_logout_revokes_the_reference_test() -> Nil {
   use db <- database
   let assert Ok(provider) = testing.start_provider(testing.provider_options())

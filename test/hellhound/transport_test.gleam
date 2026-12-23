@@ -3,6 +3,7 @@
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
+import gleam/erlang/process
 import gleam/int
 import gleam/json
 import gleam/list
@@ -58,7 +59,7 @@ pub fn loopback_rejected_by_default_before_connect_test() {
   let p = transport.Policy(..policy(), allow_loopback: False)
   assert get(p, support.server_url(s, "/x"))
     == Error(Failure(NotSent, transport.DestinationRejected))
-  support.sleep(50)
+  process.sleep(50)
   assert support.server_requests(s) == 0
 }
 
@@ -101,7 +102,7 @@ pub fn redirect_is_returned_not_followed_test() {
   use s <- with_server("localhost", support.Redirect)
   let assert Ok(response) = get(policy(), support.server_url(s, "/x"))
   assert response.status == 302
-  support.sleep(50)
+  process.sleep(50)
   assert support.server_requests(s) == 1
 }
 
@@ -313,7 +314,7 @@ pub fn large_request_bodies_are_refused_before_send_test() {
       transport.Request(transport.Post, support.server_url(s, "/x"), [], body),
     )
     == Error(Failure(NotSent, transport.InvalidRequest))
-  support.sleep(50)
+  process.sleep(50)
   assert support.server_requests(s) == 0
 }
 

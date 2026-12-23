@@ -54,9 +54,6 @@ pub fn count(suffix: String) -> Int
 @external(erlang, "hellhound_test_support_ffi", "spawn_collect")
 pub fn spawn_collect(functions: List(fn() -> a), timeout_ms: Int) -> List(a)
 
-@external(erlang, "timer", "sleep")
-pub fn sleep(ms: Int) -> a
-
 pub type Clock
 
 @external(erlang, "hellhound_test_support_ffi", "clock_new")
@@ -90,7 +87,6 @@ pub type ProviderVariant {
   NoEndSession
   WrongIssuer
   NoIssParameter
-  NoFormPost
   Hs256Only
 }
 
@@ -147,9 +143,6 @@ pub fn script(provider: Provider, key: ScriptKey, behaviour: Behaviour) -> Nil
 
 @external(erlang, "hellhound_test_provider", "refresh_tokens")
 pub fn refresh_tokens(provider: Provider) -> List(String)
-
-@external(erlang, "hellhound_test_support_ffi", "keycloak_logout")
-pub fn keycloak_logout(url: String) -> Result(BrowserResult, Nil)
 
 pub type RoleChange {
   Grant
@@ -227,7 +220,6 @@ pub type NodeAction {
   NodeOmitIdToken
   NodeDropRefreshToken
   NodeDelayMs(Int)
-  NodeStatus(Int)
 }
 
 @external(erlang, "hellhound_test_support_ffi", "node_reset")

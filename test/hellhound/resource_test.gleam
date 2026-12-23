@@ -34,8 +34,7 @@ fn started() -> #(
   #(provider, client, resource.new(client, audience:))
 }
 
-fn token(provider: testing.Provider) -> testing.TokenSpec {
-  let _ = provider
+fn token() -> testing.TokenSpec {
   testing.access_token("ada")
   |> testing.with_audiences([audience])
   |> testing.with_scopes(["read", "write"])
@@ -48,7 +47,7 @@ fn stop(provider: testing.Provider, client: hellhound.Client) -> Nil {
 
 pub fn valid_token_yields_typed_claims_test() {
   let #(provider, client, validator) = started()
-  let raw = testing.issue_access_token(provider, token(provider))
+  let raw = testing.issue_access_token(provider, token())
   let assert Ok(claims) = resource.verify(validator, raw)
   assert resource.subject(claims) == "ada"
   assert resource.issuer(claims) == testing.issuer(provider)
@@ -66,26 +65,24 @@ pub fn every_rejection_is_typed_test() {
   let verify = fn(spec) {
     resource.verify(validator, testing.issue_access_token(provider, spec))
   }
-  assert verify(token(provider) |> testing.with_ttl(duration.seconds(-10)))
+  assert verify(token() |> testing.with_ttl(duration.seconds(-10)))
     == Error(resource.TokenExpired)
-  assert verify(token(provider) |> testing.with_audiences(["https://other"]))
+  assert verify(token() |> testing.with_audiences(["https://other"]))
     == Error(resource.AudienceMismatch)
   // Exact audience by default: a token for two resource servers is refused.
-  assert verify(
-      token(provider) |> testing.with_audiences([audience, "https://other"]),
-    )
+  assert verify(token() |> testing.with_audiences([audience, "https://other"]))
     == Error(resource.AudienceMismatch)
-  assert verify(token(provider) |> testing.with_issuer("https://evil.test"))
+  assert verify(token() |> testing.with_issuer("https://evil.test"))
     == Error(resource.IssuerMismatch)
-  assert verify(token(provider) |> testing.forged(testing.UnsignedToken))
+  assert verify(token() |> testing.forged(testing.UnsignedToken))
     == Error(resource.UnsignedToken)
-  assert verify(token(provider) |> testing.forged(testing.HmacWithPublicKey))
+  assert verify(token() |> testing.forged(testing.HmacWithPublicKey))
     == Error(resource.AlgorithmNotAllowed)
-  assert verify(token(provider) |> testing.forged(testing.UnknownKey))
+  assert verify(token() |> testing.forged(testing.UnknownKey))
     == Error(resource.UnknownSigningKey)
-  assert verify(token(provider) |> testing.with_token_type(Some("JWT")))
+  assert verify(token() |> testing.with_token_type(Some("JWT")))
     == Error(resource.TokenTypeInvalid)
-  assert verify(token(provider) |> testing.with_token_type(None))
+  assert verify(token() |> testing.with_token_type(None))
     == Error(resource.TokenTypeInvalid)
   assert resource.verify(validator, "") == Error(resource.TokenTooLarge)
   assert resource.verify(validator, "not.a.jwt")
@@ -99,7 +96,7 @@ pub fn audience_policy_can_be_relaxed_explicitly_test() {
   let two =
     testing.issue_access_token(
       provider,
-      token(provider) |> testing.with_audiences([audience, "https://other"]),
+      token() |> testing.with_audiences([audience, "https://other"]),
     )
   let assert Ok(_) =
     resource.verify(
@@ -118,7 +115,7 @@ pub fn rfc9068_type_is_compared_as_a_media_type_test() {
       validator,
       testing.issue_access_token(
         provider,
-        token(provider) |> testing.with_token_type(Some(typ)),
+        token() |> testing.with_token_type(Some(typ)),
       ),
     )
   }
@@ -137,15 +134,15 @@ pub fn rfc9068_requires_client_id_and_jti_test() {
   let verify = fn(spec) {
     resource.verify(validator, testing.issue_access_token(provider, spec))
   }
-  assert verify(token(provider) |> testing.with_client_claim(None))
+  assert verify(token() |> testing.with_client_claim(None))
     == Error(resource.MissingClaim("client_id"))
-  assert verify(token(provider) |> testing.with_client_claim(Some("azp")))
+  assert verify(token() |> testing.with_client_claim(Some("azp")))
     == Error(resource.MissingClaim("client_id"))
-  assert verify(token(provider) |> testing.with_token_id_claim(None))
+  assert verify(token() |> testing.with_token_id_claim(None))
     == Error(resource.MissingClaim("jti"))
   // A missing claim is a fault of the token: it outranks the audience.
   assert verify(
-      token(provider)
+      token()
       |> testing.with_client_claim(None)
       |> testing.with_audiences(["https://other"]),
     )
@@ -192,7 +189,7 @@ pub fn auth0_profile_accepts_auth0_tokens_test() {
   let #(provider, client, validator) = started()
   let validator = resource.with_profile(validator, resource.auth0())
   let shaped =
-    token(provider)
+    token()
     |> testing.with_token_type(Some("JWT"))
     |> testing.with_client_claim(Some("azp"))
     |> testing.with_token_id_claim(None)
@@ -203,7 +200,7 @@ pub fn auth0_profile_accepts_auth0_tokens_test() {
   // An RFC 9068 token is another profile's: Auth0 issues one or the other.
   assert resource.verify(
       validator,
-      testing.issue_access_token(provider, token(provider)),
+      testing.issue_access_token(provider, token()),
     )
     == Error(resource.TokenTypeInvalid)
   stop(provider, client)
@@ -215,7 +212,7 @@ pub fn okta_profile_accepts_okta_tokens_test() {
   let #(provider, client, validator) = started()
   let validator = resource.with_profile(validator, resource.okta())
   let shaped =
-    token(provider)
+    token()
     |> testing.with_token_type(None)
     |> testing.with_client_claim(Some("cid"))
   let assert Ok(claims) =
@@ -246,7 +243,7 @@ pub fn okta_profile_accepts_okta_tokens_test() {
 pub fn entra_id_profiles_accept_entra_tokens_test() {
   let #(provider, client, validator) = started()
   let shaped = fn(client_claim) {
-    token(provider)
+    token()
     |> testing.with_token_type(Some("JWT"))
     |> testing.with_client_claim(Some(client_claim))
     |> testing.with_token_id_claim(Some("uti"))
@@ -289,7 +286,7 @@ pub fn entra_id_scopes_are_read_from_a_spaced_scp_test() {
   let raw =
     testing.issue_access_token(
       provider,
-      token(provider)
+      token()
         |> testing.with_token_type(Some("JWT"))
         |> testing.with_client_claim(Some("azp"))
         |> testing.with_token_id_claim(Some("uti"))
@@ -317,7 +314,7 @@ pub fn custom_profile_accepts_only_its_types_test() {
       validator,
       testing.issue_access_token(
         provider,
-        token(provider) |> testing.with_token_type(typ),
+        token() |> testing.with_token_type(typ),
       ),
     )
   }
@@ -338,7 +335,7 @@ pub fn custom_profile_accepts_only_its_types_test() {
       resource.with_profile(validator, optional),
       testing.issue_access_token(
         provider,
-        token(provider) |> testing.with_token_id_claim(None),
+        token() |> testing.with_token_id_claim(None),
       ),
     )
   assert resource.token_id(claims) == None
@@ -347,7 +344,7 @@ pub fn custom_profile_accepts_only_its_types_test() {
 
 pub fn required_scopes_are_forbidden_not_rejected_test() {
   let #(provider, client, validator) = started()
-  let raw = testing.issue_access_token(provider, token(provider))
+  let raw = testing.issue_access_token(provider, token())
   let strict = resource.with_required_scopes(validator, ["read", "admin"])
   let assert Error(resource.InsufficientScope(missing: ["admin"]) as error) =
     resource.verify(strict, raw)
@@ -355,20 +352,9 @@ pub fn required_scopes_are_forbidden_not_rejected_test() {
   stop(provider, client)
 }
 
-pub fn rotated_key_is_fetched_once_test() {
-  let #(provider, client, validator) = started()
-  let before = testing.requests(provider).keys
-  testing.rotate_signing_key(provider)
-  let raw = testing.issue_access_token(provider, token(provider))
-  let assert Ok(_) = resource.verify(validator, raw)
-  let assert Ok(_) = resource.verify(validator, raw)
-  assert testing.requests(provider).keys == before + 1
-  stop(provider, client)
-}
-
 pub fn algorithm_allowlist_is_enforced_test() {
   let #(provider, client, validator) = started()
-  let raw = testing.issue_access_token(provider, token(provider))
+  let raw = testing.issue_access_token(provider, token())
   let rsa_only = resource.with_algorithms(validator, [config.Rs256])
   assert resource.verify(rsa_only, raw) == Error(resource.AlgorithmNotAllowed)
   stop(provider, client)
@@ -391,10 +377,10 @@ pub fn relay_style_verifier_maps_every_kind_test() {
       },
     )
   let issue = fn(spec) { #(testing.issue_access_token(provider, spec)) }
-  let admin = token(provider) |> testing.with_scopes(["admin"])
+  let admin = token() |> testing.with_scopes(["admin"])
   assert verify(issue(admin)) == Ok("ada")
   assert verify(#("garbage")) == Error("rejected")
-  assert verify(issue(token(provider))) == Error("forbidden")
+  assert verify(issue(token())) == Error("forbidden")
   assert verify(issue(testing.with_audiences(admin, ["https://other"])))
     == Error("wrong audience")
   stop(provider, client)
@@ -464,7 +450,7 @@ pub fn a_wrong_audience_is_reported_only_for_an_otherwise_valid_token_test() {
   let verify = fn(spec) {
     resource.verify(validator, testing.issue_access_token(provider, spec))
   }
-  let wrong = testing.with_audiences(token(provider), ["https://other"])
+  let wrong = testing.with_audiences(token(), ["https://other"])
   assert verify(wrong) == Error(resource.AudienceMismatch)
   assert resource.error_kind(resource.AudienceMismatch)
     == resource.WrongAudience

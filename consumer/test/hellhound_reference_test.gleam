@@ -1,23 +1,18 @@
 //// Consumer acceptance for Hellhound's public API, from a separate package:
 //// the common path end to end against `hellhound/testing`, an advanced
-//// configuration, a caller-owned store adapter, caller-owned claim types,
-//// resource-server validation with a framework-shaped verifier, and
-//// structured failure handling. Browser journeys run in
-//// `browser/journey.mjs`.
+//// configuration, caller-owned claim types and structured failure handling.
+//// `usage_test` covers the store adapter, callback addresses and resource
+//// server. Browser journeys run in `browser/journey.mjs`.
 
-import gleam/crypto
 import gleam/dynamic/decode
 import gleam/http/request
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
-import gleam/string
 import gleam/time/duration
 import gleeunit
 import hellhound
 import hellhound/config
-import hellhound/resource
-import hellhound/store
 import hellhound/testing
 import hellhound_reference/web
 
@@ -104,75 +99,6 @@ pub fn invalid_configuration_reports_every_problem_test() {
   assert list.all(errors, fn(e) { config.describe_config_error(e) != "" })
 }
 
-/// A caller-owned durable store: the adapter is three functions, checked
-/// against the contract, and sessions in it are sealed.
-pub fn caller_owned_store_adapter_test() {
-  // Stands in for a database table; each adapter implements the same conditional-write contract.
-  let table = testing.memory_store()
-  let adapter =
-    store.new(
-      get: fn(key) { store.get(table, key) },
-      put: fn(record, condition) { store.put(table, record, condition) },
-      delete_expired: fn(now) { store.delete_expired(table, now) },
-    )
-  assert testing.check_store(adapter) == Ok(Nil)
-  let assert Ok(sealing_key) =
-    config.sealing_key(crypto.strong_random_bytes(32))
-  let assert Ok(provider) = testing.start_provider(testing.provider_options())
-  let assert Ok(client) =
-    hellhound.new(
-      testing.config(provider, "https://app.test/callback")
-      |> config.with_custody_store(adapter)
-      |> config.with_sealing_key(sealing_key),
-    )
-  let assert Ok(Nil) = hellhound.start(client)
-  let assert Ok(redirect) =
-    hellhound.begin_login(client, hellhound.default_login())
-  let assert Ok(callback) =
-    testing.authorize(provider, redirect, subject: "ada")
-  let assert Ok(session) = hellhound.complete_login(client, callback)
-  // A second client on the same store and key (another node) restores it.
-  let assert Ok(other) =
-    hellhound.new(
-      testing.config(provider, "https://app.test/callback")
-      |> config.with_custody_store(adapter)
-      |> config.with_sealing_key(sealing_key),
-    )
-  let assert Ok(Nil) = hellhound.start(other)
-  let assert Ok(restored) =
-    hellhound.restore_session(other, hellhound.session_reference(session))
-  assert hellhound.subject(hellhound.session_identity(restored)) == "ada"
-  hellhound.stop(other)
-  hellhound.stop(client)
-  testing.stop_provider(provider)
-}
-
-/// One client, two registered callback addresses: a login picks one from
-/// the configured allowlist; any other URI fails closed.
-pub fn login_chooses_a_registered_redirect_uri_test() {
-  let assert Ok(provider) = testing.start_provider(testing.provider_options())
-  let admin = "https://admin.app.test/callback"
-  let assert Ok(client) =
-    hellhound.new(
-      testing.config(provider, "https://app.test/callback")
-      |> config.with_allowed_redirect_uris([admin]),
-    )
-  let assert Ok(Nil) = hellhound.start(client)
-  let options = fn(uri) {
-    hellhound.LoginOptions(..hellhound.default_login(), redirect_uri: Some(uri))
-  }
-  let assert Ok(redirect) = hellhound.begin_login(client, options(admin))
-  let assert Ok(callback) =
-    testing.authorize(provider, redirect, subject: "ada")
-  assert callback.host == "admin.app.test"
-  let assert Ok(_) = hellhound.complete_login(client, callback)
-  let assert Error(error) = hellhound.begin_login(client, options(admin <> "/"))
-  assert error == hellhound.InvalidLoginOption(hellhound.RedirectUriNotAllowed)
-  assert hellhound.login_error_action(error) == hellhound.FixConfiguration
-  hellhound.stop(client)
-  testing.stop_provider(provider)
-}
-
 pub fn login_errors_map_to_application_failures_test() {
   let assert web.RetryLogin(_) = web.login_failure(hellhound.LoginExpired)
   let assert web.BadRequest(_) =
@@ -195,76 +121,4 @@ pub fn caller_owned_claims_decode_test() {
   let assert Ok(profile) = json.parse(claims, web.profile_decoder())
   assert profile == web.Profile(department: Some("platform"), locale: None)
   let assert Ok(_) = json.parse("{}", decode.success(Nil))
-}
-
-/// A framework's own bearer type and attestation, as Relay's verifier
-/// takes them: one line adapts the validator.
-type Bearer {
-  Bearer(String)
-}
-
-type Attestation {
-  Attestation(subject: String, audiences: List(String), scopes: List(String))
-}
-
-type Refusal {
-  BearerRejected
-  WrongResource
-  VerifierUnavailable
-}
-
-fn refuse(kind: resource.ErrorKind) -> Refusal {
-  case kind {
-    resource.Rejected | resource.Forbidden -> BearerRejected
-    resource.WrongAudience -> WrongResource
-    resource.Unavailable -> VerifierUnavailable
-  }
-}
-
-fn bearer_value(bearer: Bearer) -> String {
-  let Bearer(value) = bearer
-  value
-}
-
-fn attest(claims: resource.AccessClaims(id)) -> Attestation {
-  Attestation(
-    subject: resource.subject(claims),
-    audiences: resource.audiences(claims),
-    scopes: resource.scopes(claims),
-  )
-}
-
-pub fn resource_server_validation_test() {
-  let assert Ok(provider) = testing.start_provider(testing.provider_options())
-  let assert Ok(client) =
-    hellhound.new(
-      config.resource_server(issuer: testing.issuer(provider))
-      |> testing.trusting(provider),
-    )
-  let assert Ok(Nil) = hellhound.start(client)
-  let validator = resource.new(client, audience: "https://api.test")
-  let verify =
-    resource.verifier(validator, bearer_value, attest, on_error: refuse)
-  let token =
-    testing.issue_access_token(
-      provider,
-      testing.access_token("ada")
-        |> testing.with_audiences(["https://api.test"])
-        |> testing.with_scopes(["reports"]),
-    )
-  assert verify(Bearer(token))
-    == Ok(Attestation("ada", ["https://api.test"], ["reports"]))
-  let foreign =
-    testing.issue_access_token(
-      provider,
-      testing.access_token("ada")
-        |> testing.with_audiences(["https://other.test"]),
-    )
-  assert verify(Bearer(foreign)) == Error(WrongResource)
-  assert string.contains(
-    resource.describe_error(resource.AudienceMismatch),
-    "audience",
-  )
-  hellhound.stop(client)
-  testing.stop_provider(provider)
 }

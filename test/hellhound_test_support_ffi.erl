@@ -1,12 +1,9 @@
 %% Test support exposed to Gleam tests.
 -module(hellhound_test_support_ffi).
 
--export([mint/3, rsa_jwk/2, jwk_with/3, mailbox_size/0, client_private_jwk/0, adapter_request/2, server_start/2, server_url/2, server_requests/1, server_stop/1, ca_der/0, worker_kill/1, worker_alive/1, atom_count/0, process_count/0, form_login/3, print/1, node_reset/0, node_next/2, node_log/0, keycloak_logout/1, fixture_http/5, clock_new/1, clock_set/2, clock_read/1, provider_start/1, kill_named/1, ca_pem/0, keycloak_login/3, authorize/2, visit/1, count_reset/0, count/1, handle/4, pki_file/1, spawn_collect/2]).
+-export([mint/3, rsa_jwk/2, jwk_with/3, mailbox_size/0, client_private_jwk/0, adapter_request/2, server_start/2, server_url/2, server_requests/1, server_stop/1, ca_der/0, worker_kill/1, worker_alive/1, atom_count/0, process_count/0, form_login/3, print/1, node_reset/0, node_next/2, node_log/0, fixture_http/5, clock_new/1, clock_set/2, clock_read/1, provider_start/1, ca_pem/0, keycloak_login/3, authorize/2, visit/1, count_reset/0, count/1, handle/4, pki_file/1, spawn_collect/2]).
 
-ca_pem() ->
-    Dir = hellhound_test_server:pki_dir(),
-    {ok, Pem} = file:read_file(filename:join(binary_to_list(Dir), "ca.pem")),
-    Pem.
+ca_pem() -> pki_file(<<"ca.pem">>).
 
 pki_file(Name) ->
     Dir = hellhound_test_server:pki_dir(),
@@ -96,29 +93,7 @@ overrides(requires_par) -> #{<<"require_pushed_authorization_requests">> => true
 overrides(no_end_session) -> #{<<"end_session_endpoint">> => delete};
 overrides(wrong_issuer) -> #{<<"issuer">> => <<"https://evil.example">>};
 overrides(no_iss_parameter) -> #{<<"authorization_response_iss_parameter_supported">> => false};
-overrides(no_form_post) -> #{<<"response_modes_supported">> => [<<"query">>]};
 overrides(hs256_only) -> #{<<"id_token_signing_alg_values_supported">> => [<<"HS256">>]}.
-
-%% Kill the process registered under a Gleam process name.
-kill_named(Name) ->
-    case whereis(Name) of
-        undefined -> nil;
-        Pid -> exit(Pid, kill), nil
-    end.
-
-%% Follow an RP-initiated logout URL. Keycloak returns 302 to the
-%% post-logout URI when id_token_hint is valid.
-keycloak_logout(Url) ->
-    {ok, _} = application:ensure_all_started([inets, ssl]),
-    case hellhound_test_browser:get(hellhound_test_browser:new(), Url) of
-        {{Status, Headers, _}, _} when Status >= 300, Status < 400 ->
-            case uri_string:parse(proplists:get_value("location", Headers)) of
-                #{query := Q} -> {ok, {query, list_to_binary(Q)}};
-                _ -> {error, nil}
-            end;
-        _ ->
-            {error, nil}
-    end.
 
 %% One HTTPS request to a local fixture that the test CA signed. The method
 %% is `get`, `post` or `delete`; a request without a body passes `<<>>` for
@@ -155,8 +130,7 @@ node_next(Grant, Actions) ->
 action({node_id_token, M}) -> {<<"idToken">>, M};
 action(node_omit_id_token) -> {<<"omitIdToken">>, true};
 action(node_drop_refresh_token) -> {<<"dropRefreshToken">>, true};
-action({node_delay_ms, Ms}) -> {<<"delayMs">>, Ms};
-action({node_status, S}) -> {<<"status">>, S}.
+action({node_delay_ms, Ms}) -> {<<"delayMs">>, Ms}.
 
 %% Token-endpoint log: list of {GrantType, ClientId, AssertionVerified | none}.
 node_log() ->

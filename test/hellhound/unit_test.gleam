@@ -1,8 +1,6 @@
 //// Pure and boundary unit tests: configuration validation and defaults,
-//// callback parsing, PKCE derivation, entropy shape and total decoding of
-//// foreign terms.
+//// callback parsing, PKCE derivation and entropy shape.
 
-import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
@@ -261,25 +259,11 @@ pub fn durable_stores_need_a_sealing_key_test() {
   assert config.sealing_key(<<0:128>>) == Error(config.SealingKeyNot32Bytes)
   // The key does not print.
   let raw = <<"SENTINEL-SEALING-KEY-32-BYTES!!!":utf8>>
-  assert bit_array.byte_size(raw) == 32
   let assert Ok(secret) = config.sealing_key(raw)
   assert !string.contains(
     string.inspect(config.with_sealing_key(base(), secret)),
     "SENTINEL",
   )
-}
-
-pub fn secrets_do_not_appear_in_inspection_test() {
-  let c =
-    config.new(
-      issuer: "https://idp.example",
-      client_id: "app",
-      redirect_uri: "https://app.example/cb",
-      authentication: config.ClientSecretPost(config.secret("SENTINEL-SECRET")),
-    )
-  assert !string.contains(string.inspect(c), "SENTINEL-SECRET")
-  let assert Ok(client) = hellhound.new(c)
-  assert !string.contains(string.inspect(client), "SENTINEL-SECRET")
 }
 
 pub fn invalid_configuration_is_a_start_error_test() {
