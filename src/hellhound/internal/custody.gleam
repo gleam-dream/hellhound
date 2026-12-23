@@ -89,7 +89,8 @@ pub type Entry {
     refresh: RefreshState,
     created_at: Int,
     last_used_at: Int,
-    /// Recent publications: #(command_id, revision).
+    /// The last eight publications: #(command_id, revision). The receipts of
+    /// nodes that run Hellhound 0.5 on the same store; not read here.
     publications: List(#(String, Int)),
   )
 }
@@ -556,6 +557,8 @@ pub type Publish {
     provider: String,
     dispatch_id: String,
     command_id: String,
+    /// The revision the dispatch reserved.
+    revision: Int,
     update: Update,
   )
 }
@@ -568,7 +571,9 @@ pub type PublishReply {
 }
 
 /// Apply a publication, or return the receipt of an earlier identical one.
-/// Neither happens past the session's absolute lifetime.
+/// Neither happens once the session has expired. Only the reservation's
+/// holder can publish its generation, so a revision past the reserved one is
+/// the receipt.
 pub fn publish(custody: Custody, command: Publish) -> PublishReply {
   let reference = command.reference
   use current, version <- transition(
@@ -585,13 +590,12 @@ pub fn publish(custody: Custody, command: Publish) -> PublishReply {
     Some(Ended(..)) -> Done(PublishFailed(Missing))
     Some(Live(entry)) if entry.provider != command.provider ->
       Done(PublishFailed(Missing))
-    Some(Live(entry)) if now >= entry.created_at + custody.absolute ->
-      Done(PublishFailed(Missing))
     Some(Live(entry)) ->
-      case list.key_find(entry.publications, command.command_id) {
+      case expired(custody, entry, now), entry.revision > command.revision {
+        True, _ -> Done(PublishFailed(Missing))
         // Already published: the current snapshot is the receipt.
-        Ok(_) -> Done(Published(Snapshot(reference:, entry:, version:)))
-        Error(Nil) ->
+        False, True -> Done(Published(Snapshot(reference:, entry:, version:)))
+        False, False ->
           case entry.refresh {
             Outstanding(dispatch_id: id, ..)
               | Orphaned(dispatch_id: id, ..)
