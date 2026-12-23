@@ -13,6 +13,10 @@ minor version may break compatibility.
 
 ### Fixed
 
+- `access_token` no longer returns the old token when a logout ends the session
+  while the provider is refusing its refresh. It answers `SessionNotFound`, and
+  so do `refresh`, `current_identity` and `userinfo`, which answered
+  `SessionStoreUnavailable`.
 - `testing.with_trust_anchor`: several starts that share a directory on a busy
   machine no longer fail with `AnchorLocked` because another start is still
   creating or checking its keys. The lock now covers only the file reads and

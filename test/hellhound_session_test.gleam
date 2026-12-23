@@ -462,34 +462,6 @@ pub fn repeated_recovery_past_the_absolute_lifetime_returns_nothing_test() {
   assert repeated == Error(hellhound.SessionNotFound)
 }
 
-/// A logout while the provider refuses a refresh ends the session for the
-/// waiting call too: it does not fall back to the unexpired old token.
-pub fn logout_during_a_refused_refresh_ends_the_session_test() {
-  use refusal <- list.each([
-    support.DelayStatus(600, 400, "invalid_request"),
-    support.DelayStatus(600, 400, "invalid_grant"),
-    support.DelayStatus(600, 503, "temporarily_unavailable"),
-  ])
-  let provider = support.provider_start(support.Standard)
-  let clock = support.clock_new(support.now_seconds())
-  let client = start(settings(provider) |> with_clock(clock))
-  let session = logged_in(provider, client)
-  let assert Ok(access) = hellhound.access_token(client, session)
-  let assert Some(expires_at) = access.expires_at
-  let #(expires_at, _) = timestamp.to_unix_seconds_and_nanoseconds(expires_at)
-  support.clock_set(clock, expires_at - 10)
-  support.script(provider, support.Refresh(refresh_token_of(provider)), refusal)
-  process.spawn(fn() {
-    process.sleep(200)
-    hellhound.logout(client, session, hellhound.default_logout())
-  })
-  let result = hellhound.access_token(client, session)
-  assert support.token_requests(provider) == 2
-  assert result == Error(hellhound.SessionNotFound)
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
 pub fn foreign_sessions_are_rejected_before_any_call_test() {
   let provider_a = support.provider_start(support.Standard)
   let provider_b = support.provider_start(support.Standard)
@@ -891,6 +863,34 @@ pub fn publication_recovery_survives_the_dispatcher_test() {
   })
   let assert Ok(recovery) = process.receive(handed_over, 2000)
   let assert Ok(_) = hellhound.recover_refresh(client, recovery)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// A logout while the provider refuses a refresh ends the session for the
+/// waiting call too: it does not fall back to the unexpired old token.
+pub fn logout_during_a_refused_refresh_ends_the_session_test() {
+  use refusal <- list.each([
+    support.DelayStatus(600, 400, "invalid_request"),
+    support.DelayStatus(600, 400, "invalid_grant"),
+    support.DelayStatus(600, 503, "temporarily_unavailable"),
+  ])
+  let provider = support.provider_start(support.Standard)
+  let clock = support.clock_new(support.now_seconds())
+  let client = start(settings(provider) |> with_clock(clock))
+  let session = logged_in(provider, client)
+  let assert Ok(access) = hellhound.access_token(client, session)
+  let assert Some(expires_at) = access.expires_at
+  let #(expires_at, _) = timestamp.to_unix_seconds_and_nanoseconds(expires_at)
+  support.clock_set(clock, expires_at - 10)
+  support.script(provider, support.Refresh(refresh_token_of(provider)), refusal)
+  process.spawn(fn() {
+    process.sleep(200)
+    hellhound.logout(client, session, hellhound.default_logout())
+  })
+  let result = hellhound.access_token(client, session)
+  assert support.token_requests(provider) == 2
+  assert result == Error(hellhound.SessionNotFound)
   hellhound.stop(client)
   support.provider_stop(provider)
 }
