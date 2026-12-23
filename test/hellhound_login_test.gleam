@@ -699,6 +699,73 @@ pub fn denial_codes_are_closed_test() {
   support.provider_stop(provider)
 }
 
+/// A response that names another issuer is a mix-up (RFC 9207): the code is not
+/// sent anywhere, and the login stays usable.
+pub fn a_callback_from_another_issuer_is_refused_test() {
+  let provider = support.provider_start(support.Standard)
+  let client = start(settings(provider))
+  let assert Ok(redirect) =
+    hellhound.begin_login(client, hellhound.default_login())
+  let genuine = authorize(provider, redirect, "mix-up-code")
+  let from = fn(issuer) {
+    callback(redirect, [
+      #("code", "mix-up-code"),
+      #("state", param(hellhound.login_url(redirect), "state")),
+      #("iss", issuer),
+    ])
+  }
+  let refused =
+    Error(hellhound.CallbackRejected(hellhound.CallbackIssuerMismatch))
+  assert hellhound.complete_login(client, from("https://evil.example"))
+    == refused
+  // Compared as text: a trailing slash names another issuer.
+  assert hellhound.complete_login(
+      client,
+      from(support.provider_issuer(provider) <> "/"),
+    )
+    == refused
+  assert support.token_requests(provider) == 0
+  let assert Ok(_) = hellhound.complete_login(client, genuine)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+pub fn malformed_callbacks_are_refused_before_the_exchange_test() {
+  let provider = support.provider_start(support.Standard)
+  let client = start(settings(provider))
+  let assert Ok(redirect) =
+    hellhound.begin_login(client, hellhound.default_login())
+  let genuine = authorize(provider, redirect, "a-code")
+  let query = option.unwrap(genuine.query, "")
+  let state = "state=" <> param(hellhound.login_url(redirect), "state")
+  let cases = [
+    #(query <> "&code=a-code", hellhound.DuplicateCallbackParameter),
+    #(query <> "&error=access_denied", hellhound.AmbiguousCallback),
+    #("code=&" <> state, hellhound.EmptyCode),
+    #(state, hellhound.MissingCode),
+    #("code=abc", hellhound.MissingState),
+    #("state=%zz&code=1", hellhound.CallbackEncodingInvalid),
+    #(string.repeat("a", 20_000), hellhound.CallbackTooLarge),
+  ]
+  list.each(cases, fn(c) {
+    assert hellhound.complete_login(
+        client,
+        support.query_callback(redirect, c.0),
+      )
+      == Error(hellhound.CallbackMalformed(c.1))
+  })
+  // A form-post body is refused while query mode is configured.
+  assert hellhound.complete_login(
+      client,
+      support.form_callback(redirect, query),
+    )
+    == Error(hellhound.CallbackMalformed(hellhound.UnexpectedResponseMode))
+  assert support.token_requests(provider) == 0
+  let assert Ok(_) = hellhound.complete_login(client, genuine)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
 pub fn form_post_mode_rejects_query_callbacks_test() {
   let provider = support.provider_start(support.Standard)
   let client =
