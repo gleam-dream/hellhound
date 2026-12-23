@@ -1542,6 +1542,7 @@ pub fn check_store(store: Store) -> Result(Nil, List(String)) {
           8,
         ))
       list.count(results, fn(r) { r == Ok(store.Written) }) == 1
+      && list.count(results, fn(r) { r == Ok(store.VersionConflict) }) == 7
     }),
   ]
   let failures =

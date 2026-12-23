@@ -70,6 +70,8 @@ case condition {
 
 If a wrapper around another store, or a fake store in a test, returns `DeadlineElapsed`, delete that too. The compiler finds every place. Then run `testing.check_store` again.
 
+Before you delete a test of the timed write, check what else it proves. **Move a test that loses the connection during the commit to `AtVersion`**; it still matters. An adapter answers `StoreOutcomeUnknown` for any failure after the write may have reached the database, including a lost commit reply, and `StoreUnavailable` only when it knows that nothing was written. If only the timed write ran in an explicit transaction, the ordinary write has its own error handling, so check that one too.
+
 Stored records keep their format, so there is no data to migrate, and nodes on 0.5 and 0.6 can share a store.
 
 If your own code used the timed write for records of its own, keep that query in your application. The store port is for Hellhound's records only.

@@ -84,3 +84,27 @@ pub fn a_crashing_adapter_fails_typed_test() {
   assert port.put(p, record("k", 1), store.Absent)
     == Error(store.StoreOutcomeUnknown)
 }
+
+/// Losing a race is a conflict, not a store failure: an adapter that reports
+/// it as one fails the check.
+pub fn a_lost_race_reported_as_a_failure_fails_the_check_test() {
+  let inner = testing.memory_store()
+  let racy =
+    store.new(
+      get: store.get(inner, _),
+      put: fn(record, condition) {
+        case store.put(inner, record, condition), condition {
+          // The record that the check replaces concurrently.
+          Ok(store.VersionConflict), store.AtVersion(_) ->
+            case string.ends_with(record.key, ":f") {
+              True -> Error(store.StoreUnavailable)
+              False -> Ok(store.VersionConflict)
+            }
+          outcome, _ -> outcome
+        }
+      },
+      delete_expired: store.delete_expired(inner, _),
+    )
+  assert testing.check_store(racy)
+    == Error(["concurrent replaces at one version: exactly one writes"])
+}
