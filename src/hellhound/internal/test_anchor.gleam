@@ -19,7 +19,7 @@
 ////   kryptos refuses to parse any certificate with a critical extension it
 ////   does not know (`UnrecognizedCriticalExtension`), and RFC 5280 requires
 ////   name constraints to be critical.
-//// - `pem_decode` and `pem_encode` read and write the certificate PEM.
+//// - `pem_encode` writes the certificate PEM.
 ////   kryptos exposes certificate PEM only through `certificate.from_pem` and
 ////   `to_pem`, which need a certificate it can parse or build.
 ////
@@ -43,6 +43,7 @@ import gleam/erlang/charlist
 import gleam/erlang/process
 import gleam/int
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/order
 import gleam/result
 import gleam/string
@@ -50,6 +51,7 @@ import gleam/time/calendar
 import gleam/time/duration
 import gleam/time/timestamp.{type Timestamp}
 import hellhound/internal/secure
+import hellhound/internal/trust
 import kryptos/ec
 import simplifile
 
@@ -118,20 +120,34 @@ fn join(directory: String, name: String) -> String {
 // ===========================================================================
 // Create, load, replace
 
-/// The root kept in `directory`, created there on first use. Under the
-/// directory's lock, so concurrent starts in any OS process see one complete
-/// pair: exactly one creates it, every other one loads it.
+/// The root kept in `directory`, created there on first use. The pair is read
+/// and published under the directory's lock, so concurrent starts in any OS
+/// process see one complete pair: exactly one publishes it, every other one
+/// loads it. Minting and checking a root happen outside the lock, so a slow
+/// start does not keep the others waiting while it works on keys.
 pub fn load_or_create(directory: String) -> Result(Root, AnchorError) {
-  use lock <- with_lock(directory)
-  let certificate = certificate_file(directory)
-  let key = key_file(directory)
-  use certificate_present <- result.try(entry(certificate))
-  use key_present <- result.try(entry(key))
-  case certificate_present, key_present {
-    False, False -> create(directory, lock)
-    True, True -> load(certificate, key)
-    True, False -> Error(AnchorIncomplete(key))
-    False, True -> Error(AnchorIncomplete(certificate))
+  use kept <- result.try(with_lock(directory, fn(_) { read_kept(directory) }))
+  case kept {
+    Some(kept) -> load(kept)
+    None -> {
+      use minted <- result.try(mint(directory))
+      use published <- result.try(
+        with_lock(directory, fn(lock) {
+          // Another start may have published its root since the first look.
+          use kept <- result.try(read_kept(directory))
+          case kept {
+            Some(_) -> Ok(kept)
+            None ->
+              publish(directory, lock, minted, fn(_) { Nil })
+              |> result.replace(None)
+          }
+        }),
+      )
+      case published {
+        Some(kept) -> load(kept)
+        None -> Ok(minted.root)
+      }
+    }
   }
 }
 
@@ -148,46 +164,93 @@ pub fn replace_observing(
   directory: String,
   observe: fn(String) -> Nil,
 ) -> Result(Nil, AnchorError) {
+  use minted <- result.try(mint(directory))
   use lock <- with_lock(directory)
-  create_observing(directory, lock, observe) |> result.replace(Nil)
+  publish(directory, lock, minted, observe)
 }
 
-fn create(directory: String, lock: String) -> Result(Root, AnchorError) {
-  create_observing(directory, lock, fn(_) { Nil })
+/// A new root and the contents of its two files, not yet written.
+type Minted {
+  Minted(root: Root, certificate_pem: String, key_pem: String)
 }
 
-/// Each file is staged in the lock directory, which only this start can
-/// enter, and renamed into place once its mode and content are final.
-fn create_observing(
-  directory: String,
-  lock: String,
-  observe: fn(String) -> Nil,
-) -> Result(Root, AnchorError) {
+fn mint(directory: String) -> Result(Minted, AnchorError) {
   let #(key, public) = ec.generate_key_pair(ec.P256)
   let der = mint_root(key, ec.public_key_to_raw_point(public))
   let certificate_pem =
     pem_encode([#(certificate_atom(), der, not_encrypted())])
-  use key_pem <- result.try(
-    ec.to_pem(key)
-    |> result.replace_error(AnchorWriteFailed(key_file(directory))),
-  )
+  ec.to_pem(key)
+  |> result.map(Minted(Root(der:, key:), certificate_pem, _))
+  |> result.replace_error(AnchorWriteFailed(key_file(directory)))
+}
+
+/// Each file is staged in the lock directory, which only this start can
+/// enter, and renamed into place once its mode and content are final.
+fn publish(
+  directory: String,
+  lock: String,
+  minted: Minted,
+  observe: fn(String) -> Nil,
+) -> Result(Nil, AnchorError) {
   // The key goes first: a directory with a key and no certificate is
   // reported as incomplete, never regenerated.
   use Nil <- result.try(write_file(
     lock,
     key_file(directory),
-    key_pem,
+    minted.key_pem,
     0o600,
     observe,
   ))
-  use Nil <- result.try(write_file(
+  write_file(
     lock,
     certificate_file(directory),
-    certificate_pem,
+    minted.certificate_pem,
     0o644,
     observe,
-  ))
-  Ok(Root(der:, key:))
+  )
+}
+
+/// The two files of a kept root, read together under the lock and not yet
+/// checked.
+type Kept {
+  Kept(
+    certificate: String,
+    certificate_pem: String,
+    key: String,
+    key_pem: String,
+  )
+}
+
+/// `None` when the directory holds neither file.
+fn read_kept(directory: String) -> Result(Option(Kept), AnchorError) {
+  let certificate = certificate_file(directory)
+  let key = key_file(directory)
+  use certificate_present <- result.try(entry(certificate))
+  use key_present <- result.try(entry(key))
+  case certificate_present, key_present {
+    False, False -> Ok(None)
+    True, False -> Error(AnchorIncomplete(key))
+    False, True -> Error(AnchorIncomplete(certificate))
+    True, True -> read_pair(certificate, key) |> result.map(Some)
+  }
+}
+
+fn read_pair(certificate: String, key: String) -> Result(Kept, AnchorError) {
+  use info <- result.try(
+    simplifile.file_info(key) |> result.replace_error(AnchorUnreadable(key)),
+  )
+  use <- bool.guard(
+    int.bitwise_and(simplifile.file_info_permissions_octal(info), 0o077) != 0,
+    Error(AnchorKeyExposed(key)),
+  )
+  use certificate_pem <- result.try(
+    simplifile.read(certificate)
+    |> result.replace_error(AnchorUnreadable(certificate)),
+  )
+  use key_pem <- result.try(
+    simplifile.read(key) |> result.replace_error(AnchorUnreadable(key)),
+  )
+  Ok(Kept(certificate:, certificate_pem:, key:, key_pem:))
 }
 
 /// Whether an anchor path holds a regular file, without following a link:
@@ -211,7 +274,7 @@ fn entry(path: String) -> Result(Bool, AnchorError) {
 
 /// Cross-process ownership of the directory: a lock directory made with
 /// `mkdir`, which exactly one caller can create on a local macOS or Linux
-/// file system. Holders keep it for milliseconds; a start that cannot take it
+/// file system. Holders keep it only for a few file operations; a start that cannot take it
 /// within `lock_wait_ms` reports `AnchorLocked` rather than breaking it, since
 /// a lock left by a killed start cannot be told apart from a slow one without
 /// a race of its own. So `AnchorLocked` has two causes: a start killed while
@@ -323,25 +386,12 @@ fn write_file(
 // ===========================================================================
 // Load and profile
 
-fn load(certificate: String, key: String) -> Result(Root, AnchorError) {
-  use info <- result.try(
-    simplifile.file_info(key) |> result.replace_error(AnchorUnreadable(key)),
-  )
-  use <- bool.guard(
-    int.bitwise_and(simplifile.file_info_permissions_octal(info), 0o077) != 0,
-    Error(AnchorKeyExposed(key)),
-  )
-  use certificate_pem <- result.try(
-    simplifile.read(certificate)
-    |> result.replace_error(AnchorUnreadable(certificate)),
-  )
-  use key_pem <- result.try(
-    simplifile.read(key) |> result.replace_error(AnchorUnreadable(key)),
-  )
-  use der <- result.try(
-    decode_certificate(certificate_pem)
-    |> result.replace_error(AnchorCorrupt(certificate)),
-  )
+fn load(kept: Kept) -> Result(Root, AnchorError) {
+  let Kept(certificate:, certificate_pem:, key:, key_pem:) = kept
+  use der <- result.try(case trust.pem_certificates(certificate_pem) {
+    Ok([der]) -> Ok(der)
+    _ -> Error(AnchorCorrupt(certificate))
+  })
   use #(private, _) <- result.try(
     ec.from_pem(key_pem) |> result.replace_error(AnchorCorrupt(key)),
   )
@@ -352,26 +402,6 @@ fn load(certificate: String, key: String) -> Result(Root, AnchorError) {
   use <- bool.guard(profile != Ok(True), Error(AnchorMismatch))
   use <- bool.guard(!is_current(der), Error(AnchorExpired))
   Ok(Root(der:, key: private))
-}
-
-/// The PEM holds exactly one certificate that OTP can decode.
-fn decode_certificate(pem: String) -> Result(BitArray, Nil) {
-  let entries =
-    exception.rescue(fn() { pem_decode(pem) })
-    |> result.replace_error(Nil)
-  use entries <- result.try(entries)
-  case entries {
-    [#(kind, der, _)] ->
-      case kind == certificate_atom() {
-        False -> Error(Nil)
-        True ->
-          case exception.rescue(fn() { decode_cert(der, otp()) }) {
-            Ok(_) -> Ok(der)
-            Error(_) -> Error(Nil)
-          }
-      }
-    _ -> Error(Nil)
-  }
 }
 
 /// The key's private scalar derives the root's public key, and the root has
@@ -743,9 +773,6 @@ fn decode_cert(der: BitArray, form: Atom) -> Dynamic
 
 @external(erlang, "public_key", "pkix_verify")
 fn verify(der: BitArray, key: ec.PublicKey) -> Bool
-
-@external(erlang, "public_key", "pem_decode")
-fn pem_decode(pem: String) -> List(#(Atom, BitArray, Dynamic))
 
 @external(erlang, "public_key", "pem_encode")
 fn pem_encode(entries: List(#(Atom, BitArray, Atom))) -> String

@@ -63,8 +63,7 @@
 //// ```
 ////
 //// The application reads them from the verified identity as in production
-//// (`hellhound.decode_claims`, `hellhound.name`); nothing outside this
-//// provider changes.
+//// (`hellhound.decode_claims`, `hellhound.name`).
 ////
 //// Access tokens reserve other names, so their claims have their own type:
 //// `with_access_token_claims` and `set_access_token_claims` add
@@ -286,7 +285,6 @@ pub type EmailClaims {
 /// Override only email claims for one subject in newly issued ID tokens and
 /// userinfo. Without an override, the provider retains subject-derived email,
 /// verified in ID tokens and no verification claim in userinfo.
-/// Reserved protocol claims, identity constructors and production trust are unchanged.
 pub fn with_email_claims(
   options: ProviderOptions,
   subject: String,
@@ -353,12 +351,9 @@ pub fn extra_claim(
 /// the subject's extra claims. A subject without an entry gets none, so
 /// existing tokens and userinfo are unchanged.
 ///
-/// Only this test provider's issued evidence changes: the client still
-/// verifies every token as in production, and the claims reach the
-/// application only through `hellhound.decode_claims`, the profile accessors
-/// and `hellhound.decode_userinfo`. Verification, token custody,
-/// configuration and the opaque `VerifiedIdentity` are untouched.
-/// Reserved protocol claims, identity constructors and production trust are unchanged.
+/// The client still verifies every token as in production, and the claims
+/// reach the application only through `hellhound.decode_claims`, the profile
+/// accessors and `hellhound.decode_userinfo`.
 pub fn with_extra_claims(
   options: ProviderOptions,
   subject: String,
@@ -481,7 +476,7 @@ pub fn with_access_token_ttl(
   options: ProviderOptions,
   ttl: Duration,
 ) -> ProviderOptions {
-  ProviderOptions(..options, access_token_ttl: whole_seconds(ttl))
+  ProviderOptions(..options, access_token_ttl: secure.whole_seconds(ttl))
 }
 
 /// `aud` of access tokens issued by the token endpoint. Default: the client
@@ -509,11 +504,6 @@ pub fn with_refresh_answer(
   answer: RefreshAnswer,
 ) -> ProviderOptions {
   ProviderOptions(..options, refresh_answer: answer)
-}
-
-fn whole_seconds(value: Duration) -> Int {
-  let #(seconds, _) = duration.to_seconds_and_nanoseconds(value)
-  seconds
 }
 
 // ===========================================================================
@@ -597,7 +587,7 @@ pub type TrustAnchorError {
   AnchorWriteFailed(path: String)
   /// The directory's lock (`path`, the `hellhound-root.lock` directory) was
   /// held for the whole wait of about five seconds. Starts hold it only while
-  /// they create, load or replace the anchor, so this means either a start
+  /// they read or write the two files, so this means either a start
   /// killed while holding it left it behind, or a live start is still working
   /// (retry). Remove it only after confirming no start is running against the
   /// directory; it may hold staged anchor files, readable only by you.
@@ -638,8 +628,7 @@ pub fn with_port(options: ProviderOptions, port: Int) -> ProviderOptions {
 /// Its key still sits on disk: trust it only on a developer machine, keep
 /// the directory out of version control, and never use this in a deployed
 /// environment. Without this option the provider keeps a fresh in-memory root
-/// per start. Verification, custody and production trust are unchanged: only
-/// a configuration that names this root trusts it.
+/// per start. Only a configuration that names this root trusts it.
 pub fn with_trust_anchor(
   options: ProviderOptions,
   directory: String,
@@ -884,8 +873,7 @@ pub fn set_email_claims(
 }
 
 /// What `with_extra_claims` does, for ID tokens and userinfo reads from now
-/// on. Previously issued tokens and verified identities remain unchanged, and
-/// nothing outside this test provider changes behaviour.
+/// on. Tokens issued before keep their claims.
 pub fn set_extra_claims(
   provider: Provider,
   subject: String,
@@ -937,7 +925,7 @@ pub fn set_refresh_answer(provider: Provider, answer: RefreshAnswer) -> Nil {
 /// carry `iat` (and `auth_time`) shifted by `skew`.
 pub fn set_clock_skew(provider: Provider, skew: Duration) -> Nil {
   transact(provider.state, fn(s) {
-    #(State(..s, skew: whole_seconds(skew)), Nil)
+    #(State(..s, skew: secure.whole_seconds(skew)), Nil)
   })
 }
 
@@ -1312,7 +1300,7 @@ pub fn with_scopes(spec: TokenSpec, scopes: List(String)) -> TokenSpec {
 
 /// Lifetime from now; a negative value mints an expired token.
 pub fn with_ttl(spec: TokenSpec, ttl: Duration) -> TokenSpec {
-  TokenSpec(..spec, ttl: whole_seconds(ttl))
+  TokenSpec(..spec, ttl: secure.whole_seconds(ttl))
 }
 
 /// Claim another issuer.

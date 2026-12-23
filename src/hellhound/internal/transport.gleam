@@ -17,12 +17,11 @@
 ////   path, status or failure reason, duration and the caller's correlation.
 ////
 //// Requests run on the Hellhound client's supervised, shared HTTP Gun client
-//// when the policy carries a pool; otherwise (startup discovery, tests) on a
-//// one-shot client stopped after the request.
+//// when the policy carries a pool, startup discovery included; otherwise
+//// (tests) on a one-shot client stopped after the request.
 
 import exception
 import gleam/bit_array
-import gleam/erlang/atom.{type Atom}
 import gleam/erlang/process
 import gleam/http
 import gleam/http/request as http_request
@@ -34,6 +33,7 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import gleam/uri
+import hellhound/internal/secure
 import hellhound/telemetry
 import http_gun
 import http_gun/body
@@ -60,7 +60,7 @@ pub type Policy {
     max_header_bytes: Int,
     max_headers: Int,
     /// Test seam: replaces DNS resolution. Never set in production config.
-    resolver: Option(fn(String, Int) -> Result(List(Address), Nil)),
+    resolver: Option(fn(String, Int) -> Result(List(destination.Address), Nil)),
     /// The shared client to use; `None` uses a one-shot client.
     pool: Option(Pool),
     /// Carried into HTTP Gun's and Hellhound's request events.
@@ -130,18 +130,6 @@ pub type Failure {
   Failure(stage: Stage, class: Class)
 }
 
-pub type Address {
-  Ipv4(Int, Int, Int, Int)
-  Ipv6(Int, Int, Int, Int, Int, Int, Int, Int)
-}
-
-pub type AddressClass {
-  Public
-  Loopback
-  Private
-  Reserved
-}
-
 /// Largest request body Hellhound sends: its requests are small form posts.
 pub const max_request_body = 65_536
 
@@ -176,7 +164,7 @@ pub fn pool_child(
 // Entry point
 
 pub fn send(policy: Policy, request: Request) -> Result(Response, Failure) {
-  let start = monotonic_ms()
+  let start = secure.monotonic_ms()
   let result = case exception.rescue(fn() { run(policy, request) }) {
     Ok(result) -> result
     // An unexpected exception cannot prove that nothing was sent.
@@ -283,7 +271,6 @@ pub fn gun_config(policy: Policy) -> config.Config {
     Some(resolve) ->
       config.with_resolver(configured, fn(host, remaining) {
         resolve(host, duration.to_milliseconds(remaining))
-        |> result.map(list.map(_, to_gun_address))
       })
     None -> configured
   }
@@ -413,8 +400,8 @@ fn from_gun(failure: error.Failure) -> Failure {
     error.Network -> network_class(error.reason(failure), stage)
     error.TooLarge -> limit_class(error.reason(failure))
     // `Kind` also holds the queue-full and closed-client reasons, which are
-    // internal errors here. A pool wait that expires stays a timeout, as it
-    // was while one deadline bounded the wait; that needs the reason.
+    // internal errors here. A pool wait that expires is a timeout, which only
+    // the reason shows.
     error.Unavailable ->
       case error.reason(failure) {
         error.PoolTimeout -> Timeout
@@ -473,25 +460,6 @@ fn not_sent(class: Class) -> Result(a, Failure) {
 }
 
 // ---------------------------------------------------------------------------
-// Destination classification (HTTP Gun's table)
-
-pub fn classify(address: Address) -> AddressClass {
-  case destination.classify(to_gun_address(address)) {
-    destination.Public -> Public
-    destination.Loopback -> Loopback
-    destination.Private -> Private
-    destination.Reserved -> Reserved
-  }
-}
-
-fn to_gun_address(address: Address) -> destination.Address {
-  case address {
-    Ipv4(a, b, c, d) -> destination.Ipv4(a, b, c, d)
-    Ipv6(a, b, c, d, e, f, g, h) -> destination.Ipv6(a, b, c, d, e, f, g, h)
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Observations
 
 fn observe(
@@ -521,7 +489,7 @@ fn observe(
   }
   sinal.emit(
     telemetry.http_request(),
-    telemetry.HttpMeasurements(duration_ms: monotonic_ms() - start),
+    telemetry.HttpMeasurements(duration_ms: secure.monotonic_ms() - start),
     telemetry.HttpRequest(
       method:,
       host:,
@@ -573,15 +541,4 @@ pub fn class_name(class: Class) -> String {
     UnsupportedContentEncoding -> "unsupported_content_encoding"
     InternalError -> "internal_error"
   }
-}
-
-// ---------------------------------------------------------------------------
-// OTP bindings
-
-@external(erlang, "erlang", "monotonic_time")
-fn monotonic_time(unit: Atom) -> Int
-
-/// Monotonic milliseconds, for deadlines.
-pub fn monotonic_ms() -> Int {
-  monotonic_time(atom.create("millisecond"))
 }

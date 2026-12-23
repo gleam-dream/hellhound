@@ -291,7 +291,7 @@ pub fn private_jwk_is_required_for_private_key_jwt_test() {
 // --- Callback parsing ----------------------------------------------------------
 
 pub fn callback_parsing_table_test() {
-  let parse = fn(raw) { callback.parse(raw, False) }
+  let parse = callback.parse
   assert parse("code=c&state=s")
     == Ok(callback.CodeResponse(state: "s", code: "c", issuer: None))
   assert parse("code=c&state=s&iss=https%3A%2F%2Fidp")
@@ -322,9 +322,7 @@ pub fn callback_parsing_table_test() {
     == Error(callback.InputTooLarge)
   // Both the query and the form body are application/x-www-form-urlencoded
   // (RFC 6749 Appendix B), where '+' is a space.
-  assert callback.parse("code=a+b&state=s", True)
-    == Ok(callback.CodeResponse(state: "s", code: "a b", issuer: None))
-  assert callback.parse("code=a+b&state=s", False)
+  assert parse("code=a+b&state=s")
     == Ok(callback.CodeResponse(state: "s", code: "a b", issuer: None))
   // A '%' that does not start an escape is invalid encoding.
   assert parse("code=%&state=s") == Error(callback.InvalidEncoding)
@@ -344,7 +342,7 @@ pub fn callback_parser_is_total_test() {
   |> list.index_map(fn(_, i) { i + 1 })
   |> list.each(fn(seed) {
     let raw = random_query(seed)
-    case callback.parse(raw, seed % 2 == 0) {
+    case callback.parse(raw) {
       Ok(callback.CodeResponse(state:, code:, ..)) -> {
         assert state != ""
         assert code != ""

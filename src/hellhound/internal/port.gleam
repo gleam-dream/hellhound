@@ -7,6 +7,7 @@
 
 import exception
 import gleam/erlang/process
+import gleam/int
 import gleam/option.{type Option}
 import gleam/time/timestamp.{type Timestamp}
 import hellhound/store.{
@@ -41,15 +42,8 @@ pub fn delete_expired(port: Port, now: Timestamp) -> Result(Int, StoreError) {
 /// The same port with a shorter bound, for operations under a deadline.
 pub fn within(port: Port, remaining_ms: Int) -> Port {
   case remaining_ms < port.timeout_ms {
-    True -> Port(..port, timeout_ms: int_max(1, remaining_ms))
+    True -> Port(..port, timeout_ms: int.max(1, remaining_ms))
     False -> port
-  }
-}
-
-fn int_max(a: Int, b: Int) -> Int {
-  case a > b {
-    True -> a
-    False -> b
   }
 }
 

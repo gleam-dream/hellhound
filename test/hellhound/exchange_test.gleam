@@ -38,7 +38,7 @@ pub fn bearer_json_exchange_works_without_discovery_test() {
   let assert Ok(pki) = test_pki.generate()
   let observed = process.new_subject()
   let assert Ok(server) =
-    tls_server.start(pki, fn(request) {
+    tls_server.start_on(pki, 0, fn(request) {
       process.send(observed, request)
       response.new(201) |> response.set_body("{\"token\":\"SENTINEL-TOKEN\"}")
     })
@@ -100,7 +100,7 @@ fn with_endpoint(
   let assert Ok(pki) = test_pki.generate()
   let observed = process.new_subject()
   let assert Ok(server) =
-    tls_server.start(pki, fn(request) {
+    tls_server.start_on(pki, 0, fn(request) {
       process.send(observed, request)
       respond(request)
     })
@@ -395,7 +395,7 @@ pub fn missing_pool_never_starts_an_unowned_replacement_test() {
   let assert Ok(pki) = test_pki.generate()
   let observed = process.new_subject()
   let assert Ok(server) =
-    tls_server.start(pki, fn(req) {
+    tls_server.start_on(pki, 0, fn(req) {
       process.send(observed, req)
       success(req)
     })

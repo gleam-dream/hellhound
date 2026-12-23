@@ -155,7 +155,7 @@ pub fn sign_with_options(
     Some(error) -> Error(error)
     None -> Ok(Nil)
   })
-  let algorithm = algorithm_name(options.algorithm)
+  let algorithm = config.algorithm_name(options.algorithm)
   use _ <- result.try(
     case list.contains(signing_key.algorithms(key), algorithm) {
       True -> Ok(Nil)
@@ -217,21 +217,6 @@ fn valid_header(value: String) -> Bool {
   && !string.contains(value, "\r")
   && !string.contains(value, "\n")
   && !string.contains(value, "\u{0}")
-}
-
-fn algorithm_name(algorithm: SigningAlgorithm) -> String {
-  case algorithm {
-    config.Rs256 -> "RS256"
-    config.Rs384 -> "RS384"
-    config.Rs512 -> "RS512"
-    config.Ps256 -> "PS256"
-    config.Ps384 -> "PS384"
-    config.Ps512 -> "PS512"
-    config.Es256 -> "ES256"
-    config.Es384 -> "ES384"
-    config.Es512 -> "ES512"
-    config.EdDsa -> "EdDSA"
-  }
 }
 
 /// Expose the compact credential for deliberate transmission. Do not log it.

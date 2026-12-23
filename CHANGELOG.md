@@ -13,6 +13,10 @@ minor version may break compatibility.
 
 ### Fixed
 
+- `testing.with_trust_anchor`: several starts that share a directory on a busy
+  machine no longer fail with `AnchorLocked` because another start is still
+  creating or checking its keys. The lock now covers only the file reads and
+  writes.
 - **A store outage during a refresh no longer loses the sign-in.** When the
   custody store failed after the provider had returned new tokens, Hellhound
   answered `SessionStoreUnavailable` and dropped them, and the user had to sign

@@ -104,6 +104,8 @@ pub type ProviderVariant {
   WrongIssuer
   NoIssParameter
   Hs256Only
+  /// Fails every metadata check at once.
+  IncompatibleThroughout
 }
 
 @external(erlang, "hellhound_test_support_ffi", "provider_start")
