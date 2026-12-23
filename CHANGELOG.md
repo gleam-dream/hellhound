@@ -14,12 +14,6 @@ minor version may break compatibility.
   nodes restart one at a time. See the
   [migration guide](docs/MIGRATION.md#one-setting-for-the-sealing-keys).
 
-### Changed
-
-- Depends on `http_gun >= 0.4.0 and < 0.6.0`, admitting HTTP Gun 0.5. HTTP
-  Gun 0.5 breaks only `http_gun/testing`, which Hellhound does not use; the
-  public API is unchanged. The lock moves to HTTP Gun 0.5.0 and Sinal 0.3.1.
-
 ### Fixed
 
 - `access_token` no longer returns the old token when a logout ends the session
@@ -45,6 +39,21 @@ minor version may break compatibility.
 - `recover_refresh` with an old recovery returns the session's current tokens
   however many refreshes followed. After eight, it answered
   `RefreshQuarantined` for a session that still worked.
+
+## 0.5.2
+
+### Changed
+
+- Depends on `http_gun >= 0.4.0 and < 0.6.0`, admitting HTTP Gun 0.5. HTTP
+  Gun 0.5 breaks only `http_gun/testing`, which Hellhound does not use; the
+  public API is unchanged. The lock moves to HTTP Gun 0.5.0 and Sinal 0.3.1.
+
+## 0.5.1
+
+### Fixed
+
+- Hellhound no longer calls `string.byte_size`, which `gleam_stdlib` deprecates.
+  No behavior changes.
 
 ## 0.5.0
 

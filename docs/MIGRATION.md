@@ -55,7 +55,7 @@ Hellhound 0.5.0 breaks the resource-server API. Change the dependency to `hellho
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | [Access tokens are checked under a profile](#access-tokens-are-checked-under-a-profile) | Every resource server that calls `resource.verify` or `resource.verifier` |
 | [Sinal 0.3 is accepted](#sinal-03-is-accepted)                                          | Applications that state their own Sinal requirement                       |
-| [PostgreSQL adapter 0.2.2](#postgresql-adapter-022)                                     | Applications that use `hellhound_postgres`                                |
+| [PostgreSQL adapter 0.2.3](#postgresql-adapter-023)                                     | Applications that use `hellhound_postgres`                                |
 
 ## Access tokens are checked under a profile
 
@@ -138,7 +138,7 @@ The testing provider can mint each shape: `testing.with_client_claim`, `testing.
 
 Hellhound 0.5 depends on `sinal >= 0.2.0 and < 0.4.0`; 0.4 required `sinal` below 0.3.0. An application that states its own Sinal requirement may keep 0.2 or move to 0.3. Sinal 0.3 breaks only native Erlang `:telemetry` callers; Hellhound's telemetry API is unchanged.
 
-## PostgreSQL adapter 0.2.2
+## PostgreSQL adapter 0.2.3
 
 `hellhound_postgres` 0.2.3 (Git tag `hellhound_postgres-v0.2.3`) accepts `hellhound >= 0.4.0 and < 0.6.0`, `sinal >= 0.2.0 and < 0.4.0` and `http_gun >= 0.4.0 and < 0.6.0`. Release 0.2.1 requires Hellhound below 0.5.0 and Sinal below 0.3.0, so it cannot be resolved with Hellhound 0.5. Release 0.2.2 requires HTTP Gun below 0.5.0, so it cannot be resolved with HTTP Gun 0.5.
 
