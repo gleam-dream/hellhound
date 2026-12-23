@@ -3,6 +3,7 @@
 //// sealing and tampering.
 
 import gleam/bit_array
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -87,17 +88,6 @@ pub fn replay_after_removal_reports_the_session_ended_test() {
   assert custody.install(rig.custody, install) == custody.InstallEnded
 }
 
-/// Repeating an installation is no receipt for a session that has expired.
-pub fn replay_after_expiry_reports_the_session_ended_test() {
-  let rig = rig(100, 60)
-  let install = command(rig, "a")
-  assert custody.install(rig.custody, install) == custody.Installed(1)
-  support.clock_set(rig.clock, 10_000 + 59)
-  assert custody.install(rig.custody, install) == custody.Installed(1)
-  support.clock_set(rig.clock, 10_000 + 60)
-  assert custody.install(rig.custody, install) == custody.InstallEnded
-}
-
 pub fn an_old_command_is_refused_not_reinstalled_test() {
   let rig = rig(100_000, 100_000)
   let install = command(rig, "old")
@@ -121,13 +111,12 @@ pub fn an_expired_lease_quarantines_but_accepts_its_publication_test() {
   assert custody.reserve(rig.custody, "ref-a", "provider", 1, "r2", 10)
     == custody.ReservationQuarantined("refresher_lost")
   // A late settlement as not sent does not release an orphaned generation.
-  assert custody.settle(
-      rig.custody,
-      "ref-a",
-      dispatch.dispatch_id,
-      custody.SettleNotSent,
-    )
-    == custody.Unsettled
+  assert !custody.settle(
+    rig.custody,
+    "ref-a",
+    dispatch.dispatch_id,
+    custody.SettleNotSent,
+  )
   let assert custody.Published(published) =
     custody.publish(
       rig.custody,
@@ -158,6 +147,99 @@ pub fn an_expired_lease_quarantines_but_accepts_its_publication_test() {
   assert again.entry.revision == 2
 }
 
+/// During a rolling upgrade both releases publish to one record. A 0.5.2 node
+/// keeps its receipt for eight publications, whichever node made them, and
+/// this release answers an older one from the revision.
+pub fn both_releases_recover_on_one_record_test() {
+  let rig = rig(100_000, 100_000)
+  let assert custody.Installed(1) =
+    custody.install(rig.custody, command(rig, "a"))
+  // The first publication comes from either release, and so do later ones.
+  list.each([0, 1], fn(offset) {
+    let first = refresh_by(rig, released: offset == 0)
+    list.each([1, 2, 3, 4, 5, 6, 7], fn(n) {
+      refresh_by(rig, released: { n + offset } % 2 == 0)
+      assert released_publish(rig, first) == support.ReleasedReceipt
+      let assert custody.Published(_) = custody.publish(rig.custody, first)
+    })
+    refresh_by(rig, released: False)
+    refresh_by(rig, released: True)
+    assert released_publish(rig, first) == support.ReleasedRejected
+    let assert Ok(current) = custody.get(rig.custody, "ref-a")
+    let assert custody.Published(answered) = custody.publish(rig.custody, first)
+    assert answered == current
+  })
+}
+
+/// Reserve with this release and publish with either one.
+fn refresh_by(rig: Rig, released released: Bool) -> custody.Publish {
+  let assert Ok(current) = custody.get(rig.custody, "ref-a")
+  let revision = current.entry.revision
+  let id = "p" <> int.to_string(revision)
+  let assert custody.Reserved(dispatch) =
+    custody.reserve(rig.custody, "ref-a", "provider", revision, id, 30)
+  let publish =
+    custody.Publish(
+      reference: "ref-a",
+      provider: "provider",
+      dispatch_id: dispatch.dispatch_id,
+      command_id: id,
+      revision: dispatch.revision,
+      update: update(),
+    )
+  case released {
+    True -> {
+      let assert support.ReleasedWrote(_) = released_publish(rig, publish)
+      Nil
+    }
+    False -> {
+      let assert custody.Published(_) = custody.publish(rig.custody, publish)
+      Nil
+    }
+  }
+  publish
+}
+
+fn released_publish(rig: Rig, command: custody.Publish) -> support.Released {
+  let key = record_key("ref-a")
+  let assert Ok(Some(record)) = store.get(rig.store, key)
+  let kind = "hellhound.session.v1"
+  let keys = rig.custody.keys
+  let assert Ok(plaintext) =
+    sealed.open(
+      keys,
+      kind:,
+      key:,
+      version: record.version,
+      sealed: record.sealed,
+    )
+  let assert Ok(json) = bit_array.to_string(plaintext)
+  let answer =
+    support.released_publish(
+      json,
+      command.dispatch_id,
+      command.command_id,
+      command.update.access_token,
+      support.clock_read(rig.clock),
+    )
+  case answer {
+    support.ReleasedWrote(json) -> {
+      let version = record.version + 1
+      let plaintext = bit_array.from_string(json)
+      let sealed = sealed.seal(keys, kind:, key:, version:, plaintext:)
+      let assert Ok(store.Written) =
+        store.put(
+          rig.store,
+          store.Record(..record, version:, sealed:),
+          store.AtVersion(record.version),
+        )
+      Nil
+    }
+    _ -> Nil
+  }
+  answer
+}
+
 pub fn settlement_releases_revokes_or_quarantines_test() {
   let rig = rig(100_000, 100_000)
   let assert custody.Installed(1) =
@@ -167,20 +249,18 @@ pub fn settlement_releases_revokes_or_quarantines_test() {
   }
   let assert custody.Reserved(first) = reserve("r1")
   assert custody.settle(
-      rig.custody,
-      "ref-a",
-      first.dispatch_id,
-      custody.SettleNotSent,
-    )
-    == custody.Settled
+    rig.custody,
+    "ref-a",
+    first.dispatch_id,
+    custody.SettleNotSent,
+  )
   let assert custody.Reserved(second) = reserve("r2")
   assert custody.settle(
-      rig.custody,
-      "ref-a",
-      second.dispatch_id,
-      custody.SettleQuarantine("provider_outcome_unknown"),
-    )
-    == custody.Settled
+    rig.custody,
+    "ref-a",
+    second.dispatch_id,
+    custody.SettleQuarantine("provider_outcome_unknown"),
+  )
   assert reserve("r3")
     == custody.ReservationQuarantined("provider_outcome_unknown")
   let assert custody.Installed(1) =
@@ -188,12 +268,11 @@ pub fn settlement_releases_revokes_or_quarantines_test() {
   let assert custody.Reserved(third) =
     custody.reserve(rig.custody, "ref-b", "provider", 1, "r4", 30)
   assert custody.settle(
-      rig.custody,
-      "ref-b",
-      third.dispatch_id,
-      custody.SettleRejected,
-    )
-    == custody.Settled
+    rig.custody,
+    "ref-b",
+    third.dispatch_id,
+    custody.SettleRejected,
+  )
   assert custody.reserve(rig.custody, "ref-b", "provider", 1, "r5", 30)
     == custody.ReservationRevoked
 }

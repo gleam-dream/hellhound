@@ -21,6 +21,22 @@ pub type BrowserResult {
   FormPost(String)
 }
 
+/// What Hellhound 0.5.2 answers to a publication, and the record it writes.
+pub type Released {
+  ReleasedReceipt
+  ReleasedWrote(String)
+  ReleasedRejected
+}
+
+@external(erlang, "hellhound_test_support_ffi", "released_publish")
+pub fn released_publish(
+  record: String,
+  dispatch: String,
+  command: String,
+  access_token: String,
+  now: Int,
+) -> Released
+
 @external(erlang, "hellhound_test_support_ffi", "ca_pem")
 pub fn ca_pem() -> String
 
