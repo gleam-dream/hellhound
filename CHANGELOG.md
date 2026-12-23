@@ -22,9 +22,18 @@ minor version may break compatibility.
   `userinfo` can return it where they used the old, still valid access token
   before. `[hellhound, refresh]` telemetry reports these refreshes as
   `unconfirmed` instead of `unavailable`.
-- `recover_refresh` no longer returns tokens past the session's absolute
-  lifetime. It answers `SessionNotFound`, as every other use of the session
-  does.
+- `recover_refresh` no longer returns tokens for a session past its absolute or
+  idle lifetime, and no longer revives an idle one. It answers
+  `SessionNotFound`, as every other use of the session does. A refresh counts as
+  a use when it starts, and recovering it does not, so **a store outage longer
+  than the idle lifetime ends the session**.
+- `recover_refresh` with an old recovery returns the session's current tokens
+  however many refreshes followed. After eight, it answered
+  `RefreshQuarantined` for a session that still worked.
+- `recover_custody` answers `RecoveryEnded` for a session that has expired. It
+  returned the session before.
+- A refresh the provider refuses while the session expires answers
+  `SessionNotFound` instead of `SessionStoreUnavailable` or the refusal.
 
 ## 0.5.0
 

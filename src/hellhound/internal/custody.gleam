@@ -14,10 +14,14 @@
 ////   the refresh token;
 //// - `settle` records a definite outcome: not sent releases the generation,
 ////   rejection revokes refresh, anything uncertain quarantines it;
-//// - `publish` installs refreshed material and advances the revision; a
-////   resubmitted publication returns its receipt;
+//// - `publish` installs refreshed material and advances the revision. Only
+////   the reservation's holder can publish its generation, so a revision past
+////   the reserved one is the receipt of a resubmitted publication;
 //// - `remove` replaces the session with a tombstone kept for the retention
 ////   horizon, so a late install recovery cannot bring it back.
+////
+//// Every transition sees an expired session as no session. Only a use restarts
+//// the idle period: a read, or a refresh when it is reserved.
 ////
 //// Lifetimes are wall-clock Unix seconds, because a durable store outlives
 //// any one node's monotonic clock.
@@ -26,7 +30,6 @@ import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
@@ -89,7 +92,8 @@ pub type Entry {
     refresh: RefreshState,
     created_at: Int,
     last_used_at: Int,
-    /// Recent publications: #(command_id, revision).
+    /// The last publication: #(command_id, revision). Written for nodes that
+    /// still run Hellhound 0.5 or older on the same store; never read here.
     publications: List(#(String, Int)),
   )
 }
@@ -179,6 +183,22 @@ fn read(
   }
 }
 
+/// The record as every operation sees it: an expired session is none.
+fn read_unexpired(
+  custody: Custody,
+  reference: String,
+) -> Result(Option(#(Stored, Int)), ReadError) {
+  use found <- result.map(read(custody, reference))
+  case found {
+    Some(#(Live(entry), _)) ->
+      case expired(custody, entry, custody.clock()) {
+        True -> None
+        False -> found
+      }
+    _ -> found
+  }
+}
+
 fn missing(custody: Custody, reference: String) -> ReadError {
   case custody.epoch, string.split_once(reference, ".") {
     Some(epoch), Ok(#(prefix, _)) ->
@@ -194,14 +214,10 @@ fn missing(custody: Custody, reference: String) -> ReadError {
 /// write is coalesced (at most once per `granularity` seconds) and its
 /// failure ignored.
 pub fn get(custody: Custody, reference: String) -> Result(Snapshot, ReadError) {
-  let now = custody.clock()
-  case read(custody, reference) {
+  case read_unexpired(custody, reference) {
     Error(error) -> Error(error)
     Ok(Some(#(Live(entry), version))) ->
-      case expired(custody, entry, now) {
-        True -> Error(Missing)
-        False -> Ok(touch(custody, reference, entry, version, now))
-      }
+      Ok(touch(custody, reference, entry, version))
     Ok(Some(#(Ended(..), _))) -> Error(Missing)
     Ok(None) -> Error(missing(custody, reference))
   }
@@ -212,8 +228,8 @@ fn touch(
   reference: String,
   entry: Entry,
   version: Int,
-  now: Int,
 ) -> Snapshot {
+  let now = custody.clock()
   let granularity = int.clamp(custody.idle / 10, 1, 60)
   case now - entry.last_used_at >= granularity {
     False -> Snapshot(reference:, entry:, version:)
@@ -262,7 +278,7 @@ fn transition(
   unknown: a,
   step: fn(Option(Stored), Int) -> Step(a),
 ) -> a {
-  case read(custody, reference) {
+  case read_unexpired(custody, reference) {
     Error(error) -> failure(error)
     Ok(found) -> {
       let #(current, version) = case found {
@@ -354,12 +370,11 @@ pub fn install(custody: Custody, command: Install) -> InstallReply {
       case port.put(custody.port, record, store.Absent) {
         Ok(store.Written) -> Installed(1)
         Ok(store.VersionConflict) ->
-          case read(custody, command.reference) {
+          case read_unexpired(custody, command.reference) {
             Ok(Some(#(Live(existing), _)))
               if existing.install == command.command_id
             -> Installed(existing.revision)
-            Ok(Some(_)) -> InstallEnded
-            Ok(None) -> InstallUnknown
+            Ok(_) -> InstallEnded
             Error(_) -> InstallUnknown
           }
         Ok(store.DeadlineElapsed) | Error(_) -> InstallUnknown
@@ -422,10 +437,9 @@ pub fn reserve(
     None -> Done(ReservationFailed(missing(custody, reference)))
     Some(Ended(..)) -> Done(ReservationFailed(Missing))
     Some(Live(entry)) ->
-      case entry.provider == provider, expired(custody, entry, now) {
-        False, _ -> Done(ReservationFailed(Missing))
-        _, True -> Done(ReservationFailed(Missing))
-        True, False -> {
+      case entry.provider == provider {
+        False -> Done(ReservationFailed(Missing))
+        True -> {
           let snapshot = Snapshot(reference:, entry:, version:)
           case entry.refresh {
             Outstanding(dispatch_id:, command_id: held, lease_until:)
@@ -454,6 +468,7 @@ pub fn reserve(
                     Live(
                       Entry(
                         ..entry,
+                        last_used_at: now,
                         refresh: Outstanding(
                           dispatch_id:,
                           command_id:,
@@ -486,21 +501,29 @@ pub type Settlement {
   SettleQuarantine(reason: String)
 }
 
-/// Record a dispatch's definite outcome. `False` when the store did not
-/// confirm it, or the dispatch no longer holds the reservation.
+pub type SettleReply {
+  Settled
+  /// The store did not confirm it, or the dispatch no longer holds the
+  /// reservation.
+  Unsettled
+  /// No live session is left to settle.
+  SessionEnded
+}
+
+/// Record a dispatch's definite outcome.
 pub fn settle(
   custody: Custody,
   reference: String,
   dispatch_id: String,
   settlement: Settlement,
-) -> Bool {
+) -> SettleReply {
   use current, _ <- transition(
     custody,
     reference,
     attempts,
-    False,
-    fn(_) { False },
-    False,
+    Unsettled,
+    fn(_) { Unsettled },
+    Unsettled,
   )
   case current {
     Some(Live(
@@ -516,7 +539,7 @@ pub fn settle(
             SettleQuarantine(reason) -> Quarantined(command_id:, reason:)
           }),
         ),
-        True,
+        Settled,
       )
     // The lease ran out first: the generation stays quarantined, except that
     // a rejection is recorded as a revocation.
@@ -524,10 +547,11 @@ pub fn settle(
       if id == dispatch_id
     ->
       case settlement {
-        SettleRejected -> Write(Live(Entry(..entry, refresh: Revoked)), True)
-        _ -> Done(False)
+        SettleRejected -> Write(Live(Entry(..entry, refresh: Revoked)), Settled)
+        _ -> Done(Unsettled)
       }
-    _ -> Done(False)
+    Some(Live(_)) -> Done(Unsettled)
+    None | Some(Ended(..)) -> Done(SessionEnded)
   }
 }
 
@@ -556,6 +580,8 @@ pub type Publish {
     provider: String,
     dispatch_id: String,
     command_id: String,
+    /// The revision the dispatch reserved.
+    revision: Int,
     update: Update,
   )
 }
@@ -568,7 +594,7 @@ pub type PublishReply {
 }
 
 /// Apply a publication, or return the receipt of an earlier identical one.
-/// Neither happens past the session's absolute lifetime.
+/// Publication is not a use: it leaves the idle period as it was.
 pub fn publish(custody: Custody, command: Publish) -> PublishReply {
   let reference = command.reference
   use current, version <- transition(
@@ -579,19 +605,16 @@ pub fn publish(custody: Custody, command: Publish) -> PublishReply {
     PublishFailed,
     PublishUnknown,
   )
-  let now = custody.clock()
   case current {
     None -> Done(PublishFailed(missing(custody, reference)))
     Some(Ended(..)) -> Done(PublishFailed(Missing))
     Some(Live(entry)) if entry.provider != command.provider ->
       Done(PublishFailed(Missing))
-    Some(Live(entry)) if now >= entry.created_at + custody.absolute ->
-      Done(PublishFailed(Missing))
     Some(Live(entry)) ->
-      case list.key_find(entry.publications, command.command_id) {
+      case entry.revision > command.revision {
         // Already published: the current snapshot is the receipt.
-        Ok(_) -> Done(Published(Snapshot(reference:, entry:, version:)))
-        Error(Nil) ->
+        True -> Done(Published(Snapshot(reference:, entry:, version:)))
+        False ->
           case entry.refresh {
             Outstanding(dispatch_id: id, ..)
               | Orphaned(dispatch_id: id, ..)
@@ -618,17 +641,9 @@ pub fn publish(custody: Custody, command: Publish) -> PublishReply {
                 )
               let revision = entry.revision + 1
               let published =
-                Entry(
-                  ..entry,
-                  tokens:,
-                  revision:,
-                  refresh: Idle,
-                  last_used_at: now,
-                  publications: list.take(
-                    [#(command.command_id, revision), ..entry.publications],
-                    8,
-                  ),
-                )
+                Entry(..entry, tokens:, revision:, refresh: Idle, publications: [
+                  #(command.command_id, revision),
+                ])
               Write(
                 Live(published),
                 Published(Snapshot(
@@ -660,7 +675,6 @@ pub fn remove(
   reference: String,
   provider: String,
 ) -> Removal {
-  let now = custody.clock()
   use current, version <- transition(
     custody,
     reference,
@@ -678,14 +692,10 @@ pub fn remove(
     None | Some(Ended(..)) -> Done(RemovalMissing)
     Some(Live(entry)) if entry.provider != provider -> Done(RemovalForeign)
     Some(Live(entry)) ->
-      case expired(custody, entry, now) {
-        True -> Done(RemovalMissing)
-        False ->
-          Write(
-            Ended(provider: entry.provider, install: entry.install),
-            Removed(Snapshot(reference:, entry:, version:)),
-          )
-      }
+      Write(
+        Ended(provider: entry.provider, install: entry.install),
+        Removed(Snapshot(reference:, entry:, version:)),
+      )
   }
 }
 

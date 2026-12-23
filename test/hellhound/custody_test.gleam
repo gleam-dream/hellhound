@@ -87,6 +87,17 @@ pub fn replay_after_removal_reports_the_session_ended_test() {
   assert custody.install(rig.custody, install) == custody.InstallEnded
 }
 
+/// Repeating an installation is no receipt for a session that has expired.
+pub fn replay_after_expiry_reports_the_session_ended_test() {
+  let rig = rig(100, 60)
+  let install = command(rig, "a")
+  assert custody.install(rig.custody, install) == custody.Installed(1)
+  support.clock_set(rig.clock, 10_000 + 59)
+  assert custody.install(rig.custody, install) == custody.Installed(1)
+  support.clock_set(rig.clock, 10_000 + 60)
+  assert custody.install(rig.custody, install) == custody.InstallEnded
+}
+
 pub fn an_old_command_is_refused_not_reinstalled_test() {
   let rig = rig(100_000, 100_000)
   let install = command(rig, "old")
@@ -110,12 +121,13 @@ pub fn an_expired_lease_quarantines_but_accepts_its_publication_test() {
   assert custody.reserve(rig.custody, "ref-a", "provider", 1, "r2", 10)
     == custody.ReservationQuarantined("refresher_lost")
   // A late settlement as not sent does not release an orphaned generation.
-  assert !custody.settle(
-    rig.custody,
-    "ref-a",
-    dispatch.dispatch_id,
-    custody.SettleNotSent,
-  )
+  assert custody.settle(
+      rig.custody,
+      "ref-a",
+      dispatch.dispatch_id,
+      custody.SettleNotSent,
+    )
+    == custody.Unsettled
   let assert custody.Published(published) =
     custody.publish(
       rig.custody,
@@ -124,6 +136,7 @@ pub fn an_expired_lease_quarantines_but_accepts_its_publication_test() {
         provider: "provider",
         dispatch_id: dispatch.dispatch_id,
         command_id: "p1",
+        revision: dispatch.revision,
         update: update(),
       ),
     )
@@ -138,6 +151,7 @@ pub fn an_expired_lease_quarantines_but_accepts_its_publication_test() {
         provider: "provider",
         dispatch_id: dispatch.dispatch_id,
         command_id: "p1",
+        revision: dispatch.revision,
         update: update(),
       ),
     )
@@ -153,18 +167,20 @@ pub fn settlement_releases_revokes_or_quarantines_test() {
   }
   let assert custody.Reserved(first) = reserve("r1")
   assert custody.settle(
-    rig.custody,
-    "ref-a",
-    first.dispatch_id,
-    custody.SettleNotSent,
-  )
+      rig.custody,
+      "ref-a",
+      first.dispatch_id,
+      custody.SettleNotSent,
+    )
+    == custody.Settled
   let assert custody.Reserved(second) = reserve("r2")
   assert custody.settle(
-    rig.custody,
-    "ref-a",
-    second.dispatch_id,
-    custody.SettleQuarantine("provider_outcome_unknown"),
-  )
+      rig.custody,
+      "ref-a",
+      second.dispatch_id,
+      custody.SettleQuarantine("provider_outcome_unknown"),
+    )
+    == custody.Settled
   assert reserve("r3")
     == custody.ReservationQuarantined("provider_outcome_unknown")
   let assert custody.Installed(1) =
@@ -172,11 +188,12 @@ pub fn settlement_releases_revokes_or_quarantines_test() {
   let assert custody.Reserved(third) =
     custody.reserve(rig.custody, "ref-b", "provider", 1, "r4", 30)
   assert custody.settle(
-    rig.custody,
-    "ref-b",
-    third.dispatch_id,
-    custody.SettleRejected,
-  )
+      rig.custody,
+      "ref-b",
+      third.dispatch_id,
+      custody.SettleRejected,
+    )
+    == custody.Settled
   assert custody.reserve(rig.custody, "ref-b", "provider", 1, "r5", 30)
     == custody.ReservationRevoked
 }

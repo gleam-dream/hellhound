@@ -2534,6 +2534,7 @@ fn verdict(
     // said.
     True, Error(RefreshNotSent(_))
     | True, Error(SessionStoreUnavailable)
+    | True, Error(SessionNotFound)
     | True, Error(RefreshQuarantined(RefresherLost))
     -> provider.NothingLearned
     // The provider answered: tokens, a refusal, or a response rejected for
@@ -2735,6 +2736,20 @@ fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
     )
   }
   let settle = fn(settlement, error, event) {
+    // Custody did not record what the provider client reported.
+    let unrecorded = fn(result) {
+      Renewal(
+        result: Error(result),
+        outcome: Some(telemetry.RefreshUnavailable),
+        claims: telemetry.NotReturned,
+        dispatched: True,
+        unsettled_fault: case error {
+          RefreshQuarantined(ProviderOutcomeUnknown) | RefreshRateLimited ->
+            True
+          _ -> False
+        },
+      )
+    }
     case
       custody.settle(
         client.custody,
@@ -2743,20 +2758,11 @@ fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
         settlement,
       )
     {
-      True -> dispatched(Error(error), Some(event), telemetry.NotReturned)
-      // Unsettled: the lease will run out and quarantine the generation.
-      False ->
-        Renewal(
-          result: Error(SessionStoreUnavailable),
-          outcome: Some(telemetry.RefreshUnavailable),
-          claims: telemetry.NotReturned,
-          dispatched: True,
-          unsettled_fault: case error {
-            RefreshQuarantined(ProviderOutcomeUnknown) | RefreshRateLimited ->
-              True
-            _ -> False
-          },
-        )
+      custody.Settled ->
+        dispatched(Error(error), Some(event), telemetry.NotReturned)
+      // The lease will run out and quarantine the generation.
+      custody.Unsettled -> unrecorded(SessionStoreUnavailable)
+      custody.SessionEnded -> unrecorded(SessionNotFound)
     }
   }
   let quarantine = fn(reason) {
@@ -2834,6 +2840,7 @@ fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
               provider: client.provider,
               dispatch_id: dispatch.dispatch_id,
               command_id: dispatch.command_id,
+              revision: dispatch.revision,
               update:,
             )
           case identity_from(dispatch.identity) {
@@ -2974,9 +2981,10 @@ fn publish(
 /// Resubmit an unconfirmed publication. The provider is not called; custody
 /// returns the published session if it already accepted it, so repeating the
 /// call is safe. While the store still fails it returns `RefreshUnconfirmed`
-/// again. Past the session's absolute lifetime it returns
-/// `SessionNotFound`. Recover promptly: custody remembers the session's last
-/// eight publications, and answers an older one with `RefreshQuarantined`.
+/// again. Once the session has ended, by logout or by its absolute or idle
+/// lifetime, it returns `SessionNotFound`: a refresh counts as a use when it
+/// starts, and recovering it does not. Repeating an old recovery returns the
+/// session's current tokens.
 pub fn recover_refresh(
   client: Client,
   recovery: RefreshRecovery,
