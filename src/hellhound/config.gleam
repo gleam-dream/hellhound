@@ -500,8 +500,12 @@ pub fn with_sealing_key(config: Config, key: SealingKey) -> Config {
 ///
 /// 1. `current: old, previous: [new]`: every node learns to read the new key.
 /// 2. `current: new, previous: [old]`: every node starts sealing with it.
-/// 3. `with_sealing_key(new)`, once no record or login cookie sealed with the
-///    old key may still be used.
+/// 3. `with_sealing_key(new)`, after the longer of the session's idle period
+///    and the login lifetime has passed since the last node finished step 2.
+///
+/// If records or login cookies stop opening, give every node the missing key
+/// again as a `previous` key. Go back one step at a time: from step 2, a
+/// return to the old key alone makes newly sealed sessions unreadable.
 ///
 /// Each call of this function or `with_sealing_key` replaces all the keys.
 pub fn with_sealing_keys(
