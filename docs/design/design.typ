@@ -20,9 +20,6 @@
   #principle(title: "Compose through caller-owned projections")[Claim decoders preserve application types. Relay admission and Fabric approver policy compose through compiled consumer recipes without runtime dependencies.]
 ])
 #pending-ledger(
-  pending-entry(title: "Add application-agnostic assertion signing and exchange", kind: "build", since: "2026-10-27", adr: [#adr(21)])[
-    Accepted scope: expose signed-JWT creation and a generic HTTP token-exchange API. GitHub App installation credentials are a concrete consumer, while provider-specific paths, claims and response formats do not become GitHub-specific runtime APIs. Develop the capability through failing behavioral tests before implementation, then refactor with those tests passing. This scope does not itself establish support for RFC 7523 authorization grants or RFC 8693 token exchange; each protocol needs its own evidence.
-  ],
   pending-entry(title: "Adopt later protocol families through explicit contracts", kind: "build", since: "2026-10-06", adr: [#adr(9)])[
     PAR, JAR, DPoP, JWT-bearer grant and dynamic registration remain retained intent. Each requires its own configuration, typed failures, public consumer and external suite before support is claimed.
   ],
