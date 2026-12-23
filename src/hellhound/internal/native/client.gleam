@@ -378,6 +378,13 @@ type RawToken {
   )
 }
 
+fn non_empty(text: String) -> Option(String) {
+  case text {
+    "" -> None
+    _ -> Some(text)
+  }
+}
+
 fn raw_token_decoder() -> decode.Decoder(RawToken) {
   let opt_string = decode.optional(decode.string)
   // A lifetime is a non-negative integer (some providers send a string).
@@ -415,7 +422,12 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
   use access_token <- decode.field("access_token", present)
   use token_type <- decode.optional_field("token_type", "Bearer", bearer)
   use expires_in <- decode.optional_field("expires_in", None, expires)
-  use refresh_token <- decode.optional_field("refresh_token", None, opt_string)
+  use refresh_token <- decode.optional_field(
+    "refresh_token",
+    None,
+    // An empty one must not replace the refresh token in use.
+    decode.map(opt_string, option.then(_, non_empty)),
+  )
   use id_token <- decode.optional_field("id_token", None, opt_string)
   use scopes <- decode.optional_field("scope", [], scopes_decoder())
   decode.success(RawToken(

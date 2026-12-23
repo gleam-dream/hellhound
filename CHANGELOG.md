@@ -45,6 +45,8 @@ minor version may break compatibility.
   `userinfo` can return it where they used the old, still valid access token
   before. `[hellhound, refresh]` telemetry reports these refreshes as
   `unconfirmed` instead of `unavailable`.
+- An empty `refresh_token` in a token response counts as absent. Before, it
+  replaced the stored refresh token, and the next refresh signed the user out.
 - Token times with a fraction, which RFC 7519 allows, are accepted and count as
   their whole second. A fractional `iat` failed every login and access-token
   check with `MissingClaim("iat")`, a fractional `auth_time` failed a login with
