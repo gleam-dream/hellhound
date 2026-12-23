@@ -30,14 +30,13 @@ pub opaque type Message {
 }
 
 type State {
-  State(records: Dict(String, Record), clock: fn() -> Int, epoch: String)
+  State(records: Dict(String, Record), epoch: String)
 }
 
 pub fn start(
   name: process.Name(Message),
-  clock: fn() -> Int,
 ) -> actor.StartResult(Subject(Message)) {
-  actor.new(State(records: dict.new(), clock:, epoch: secure.random_token(9)))
+  actor.new(State(records: dict.new(), epoch: secure.random_token(9)))
   |> actor.named(name)
   |> actor.on_message(handle)
   |> actor.start
@@ -45,11 +44,7 @@ pub fn start(
 
 /// An unnamed, unsupervised store linked to the caller (`hellhound/testing`).
 pub fn start_linked() -> Result(Subject(Message), actor.StartError) {
-  actor.new(State(
-    records: dict.new(),
-    clock: secure.now_seconds,
-    epoch: secure.random_token(9),
-  ))
+  actor.new(State(records: dict.new(), epoch: secure.random_token(9)))
   |> actor.on_message(handle)
   |> actor.start
   |> result.map(fn(started) { started.data })
@@ -88,7 +83,6 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   }
 }
 
-// Actor ownership protects both the version check and the clock sample.
 fn check_condition(
   state: State,
   key: String,
@@ -98,15 +92,6 @@ fn check_condition(
     Error(Nil), store.Absent -> Ok(Nil)
     Ok(existing), store.AtVersion(version) if existing.version == version ->
       Ok(Nil)
-    Ok(existing), store.AtVersionBefore(version, deadline)
-      if existing.version == version
-    -> {
-      let now = timestamp.from_unix_seconds(state.clock())
-      case timestamp.compare(now, deadline) {
-        order.Lt -> Ok(Nil)
-        order.Eq | order.Gt -> Error(store.DeadlineElapsed)
-      }
-    }
     _, _ -> Error(store.VersionConflict)
   }
 }

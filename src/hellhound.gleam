@@ -355,7 +355,7 @@ fn start_tree(
       Some(name) ->
         supervisor.add(
           builder,
-          supervision.worker(fn() { memory_store.start(name, settings.clock) }),
+          supervision.worker(fn() { memory_store.start(name) }),
         )
     }
   }
@@ -1197,8 +1197,6 @@ pub type IdentityProblem {
   AlgorithmNotAllowed
   /// `alg: none`.
   UnsignedIdToken
-  /// An encrypted ID token without a nested signature.
-  EncryptedUnsignedIdToken
   /// Encrypted ID tokens are not supported.
   EncryptedIdTokenUnsupported
   /// The signing key is unknown even after refreshing the provider keys.
@@ -1211,7 +1209,6 @@ pub type IdentityProblem {
   NonceMismatch
   AccessTokenHashMismatch
   MissingClaim(String)
-  SubjectMismatch
   /// `max_age` was requested and `auth_time` is absent, in the future, or
   /// too old.
   AuthenticationTooOld
@@ -1462,11 +1459,9 @@ fn exchange_failure(failure: protocol.Failure) -> LoginError {
 
 fn identity_problem(reason: String, claim: Option(String)) -> IdentityProblem {
   case reason {
-    "subject_mismatch" -> SubjectMismatch
     "access_token_hash" -> AccessTokenHashMismatch
     "expired" -> IdTokenExpired
     "not_yet_valid" -> IdTokenNotYetValid
-    "encrypted_unsigned" -> EncryptedUnsignedIdToken
     "encrypted_unsupported" -> EncryptedIdTokenUnsupported
     "alg_none" -> UnsignedIdToken
     "bad_signature" -> BadSignature
@@ -1938,7 +1933,6 @@ fn identity_problem_name(problem: IdentityProblem) -> String {
     BadSignature -> "bad_signature"
     AlgorithmNotAllowed -> "algorithm_not_allowed"
     UnsignedIdToken -> "unsigned"
-    EncryptedUnsignedIdToken -> "encrypted_unsigned"
     EncryptedIdTokenUnsupported -> "encrypted_unsupported"
     UnknownSigningKey -> "unknown_signing_key"
     IdTokenIssuerMismatch -> "issuer_mismatch"
@@ -1949,7 +1943,6 @@ fn identity_problem_name(problem: IdentityProblem) -> String {
     NonceMismatch -> "nonce_mismatch"
     AccessTokenHashMismatch -> "access_token_hash_mismatch"
     MissingClaim(claim) -> "missing_claim:" <> claim
-    SubjectMismatch -> "subject_mismatch"
     AuthenticationTooOld -> "authentication_too_old"
     MalformedIdToken -> "malformed"
     UnclassifiedIdentityFailure -> "unclassified"
@@ -1962,7 +1955,6 @@ fn identity_problem_from_name(name: String) -> IdentityProblem {
     "bad_signature" -> BadSignature
     "algorithm_not_allowed" -> AlgorithmNotAllowed
     "unsigned" -> UnsignedIdToken
-    "encrypted_unsigned" -> EncryptedUnsignedIdToken
     "encrypted_unsupported" -> EncryptedIdTokenUnsupported
     "unknown_signing_key" -> UnknownSigningKey
     "issuer_mismatch" -> IdTokenIssuerMismatch
@@ -1973,7 +1965,6 @@ fn identity_problem_from_name(name: String) -> IdentityProblem {
     "nonce_mismatch" -> NonceMismatch
     "access_token_hash_mismatch" -> AccessTokenHashMismatch
     "missing_claim:" <> claim -> MissingClaim(claim)
-    "subject_mismatch" -> SubjectMismatch
     "authentication_too_old" -> AuthenticationTooOld
     "malformed" -> MalformedIdToken
     _ -> UnclassifiedIdentityFailure

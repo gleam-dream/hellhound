@@ -13,6 +13,13 @@ minor version may break compatibility.
   previous keys. The documentation gives the order for rotating a key while
   nodes restart one at a time. See the
   [migration guide](docs/MIGRATION.md#one-setting-for-the-sealing-keys).
+- `store.AtVersionBefore` and `store.DeadlineElapsed` are removed, because
+  Hellhound no longer writes with a deadline. Every custom store that names them
+  must delete that code. See the
+  [migration guide](docs/MIGRATION.md#stores-have-two-write-conditions).
+- `hellhound.SubjectMismatch` and `hellhound.EncryptedUnsignedIdToken` are
+  removed. No login could answer them. See the
+  [migration guide](docs/MIGRATION.md#two-login-errors-that-never-occurred).
 
 ### Changed
 

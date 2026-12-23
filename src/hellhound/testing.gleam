@@ -1453,11 +1453,10 @@ pub fn memory_store() -> Store {
 
 /// Check a store adapter against the `hellhound/store` contract with records
 /// under keys prefixed `hellhound-conformance:`: insert only when absent,
-/// version and deadline conditions, refusal preservation, concurrent admission,
-/// reads of the latest write, and
-/// `delete_expired` deleting exactly the expired records. Returns every
+/// version conditions, refusal preservation, concurrent admission, reads of the
+/// latest write, and `delete_expired` deleting exactly the expired records. Returns every
 /// violation found. Run it against an empty test table. Adapters must also
-/// verify clock sampling after their own queue/lock waits and uncertain commits.
+/// verify uncertain commits.
 pub fn check_store(store: Store) -> Result(Nil, List(String)) {
   let prefix = "hellhound-conformance:" <> secure.random_token(6) <> ":"
   let at = fn(seconds) { timestamp.from_unix_seconds(seconds) }
@@ -1543,71 +1542,6 @@ pub fn check_store(store: Store) -> Result(Nil, List(String)) {
           8,
         ))
       list.count(results, fn(r) { r == Ok(store.Written) }) == 1
-    }),
-    #("guarded replace before its deadline writes", fn() {
-      store.put(store, record("g", 1, future, <<10>>), store.Absent)
-      == Ok(store.Written)
-      && store.put(
-        store,
-        record("g", 2, future, <<11>>),
-        store.AtVersionBefore(1, future),
-      )
-      == Ok(store.Written)
-      && store.get(store, prefix <> "g")
-      == Ok(Some(record("g", 2, future, <<11>>)))
-    }),
-    #(
-      "expired guard refuses without changing bytes, version or retention",
-      fn() {
-        store.put(
-          store,
-          record("g", 3, past, <<12>>),
-          store.AtVersionBefore(2, past),
-        )
-        == Ok(store.DeadlineElapsed)
-        && store.get(store, prefix <> "g")
-        == Ok(Some(record("g", 2, future, <<11>>)))
-      },
-    ),
-    #("guarded version conflict takes precedence over expiry", fn() {
-      store.put(
-        store,
-        record("g", 3, future, <<12>>),
-        store.AtVersionBefore(1, past),
-      )
-      == Ok(store.VersionConflict)
-      && store.get(store, prefix <> "g")
-      == Ok(Some(record("g", 2, future, <<11>>)))
-    }),
-    #("guarded replace of an absent key never inserts", fn() {
-      store.put(
-        store,
-        record("missing-guard", 2, future, <<12>>),
-        store.AtVersionBefore(1, future),
-      )
-      == Ok(store.VersionConflict)
-      && store.put(
-        store,
-        record("missing-guard", 2, future, <<12>>),
-        store.AtVersionBefore(1, past),
-      )
-      == Ok(store.VersionConflict)
-      && store.get(store, prefix <> "missing-guard") == Ok(None)
-    }),
-    #("guarded concurrency admits exactly one write", fn() {
-      let results =
-        concurrently(list.repeat(
-          fn() {
-            store.put(
-              store,
-              record("g", 3, future, <<13>>),
-              store.AtVersionBefore(2, future),
-            )
-          },
-          8,
-        ))
-      list.count(results, fn(r) { r == Ok(store.Written) }) == 1
-      && list.count(results, fn(r) { r == Ok(store.VersionConflict) }) == 7
     }),
   ]
   let failures =

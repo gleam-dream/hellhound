@@ -1,9 +1,11 @@
 # Migrating from Hellhound 0.5 to 0.6
 
-| Change                                                                | Who must act                                               |
-| --------------------------------------------------------------------- | ---------------------------------------------------------- |
-| [One setting for the sealing keys](#one-setting-for-the-sealing-keys) | Applications that call `config.with_previous_sealing_keys` |
-| [PostgreSQL adapter 0.2.4](#postgresql-adapter-024)                   | Applications that use `hellhound_postgres`                 |
+| Change                                                                        | Who must act                                               |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| [One setting for the sealing keys](#one-setting-for-the-sealing-keys)         | Applications that call `config.with_previous_sealing_keys` |
+| [Stores have two write conditions](#stores-have-two-write-conditions)         | Applications with their own store adapter                  |
+| [Two login errors that never occurred](#two-login-errors-that-never-occurred) | Applications that match on every `IdentityProblem`         |
+| [PostgreSQL adapter 0.2.4](#postgresql-adapter-024)                           | Applications that use `hellhound_postgres`                 |
 
 ## One setting for the sealing keys
 
@@ -42,6 +44,43 @@ A node refuses every session and login sealed with a key it does not have. When 
 **If sessions answer `SessionRecordUnreadable`, or logins `LoginCookieInvalid`, after a deployment**, a node lacks a key. Give every node the missing key again at once, as a `previous` key. An unreadable session stays in the store but its use cannot be recorded, so it passes its idle limit, within the hour by default. After that its user must sign in again.
 
 **To roll back**, go back one step at a time, on every node. Do not go from step 2 straight to the old key alone: sessions and logins already sealed with the new key become unreadable. From step 1, return to the old key alone at any time if no node ever reached step 2. If one did, first wait as before step 3, counted from the last node's return to step 1.
+
+## Stores have two write conditions
+
+**What changed.** `store.AtVersionBefore(version, deadline)` and the outcome `store.DeadlineElapsed` are removed. A store receives `Absent` or `AtVersion(version)`, and answers `Written` or `VersionConflict`.
+
+**Why.** Only pending logins used the write with a deadline, and they have lived in browser cookies since 0.4. Each adapter still had to lock, read a clock and test lock waits for a write that Hellhound never sent (ADR 0034).
+
+**What to do.** Delete the branch from your adapter's `put`, with the clock query and the tests that serve only it:
+
+```gleam
+// 0.5
+case condition {
+  store.Absent -> insert(db, record)
+  store.AtVersion(version) -> replace(db, record, version)
+  store.AtVersionBefore(version, deadline) ->
+    replace_before(db, record, version, deadline)
+}
+// 0.6
+case condition {
+  store.Absent -> insert(db, record)
+  store.AtVersion(version) -> replace(db, record, version)
+}
+```
+
+If a wrapper around another store, or a fake store in a test, returns `DeadlineElapsed`, delete that too. The compiler finds every place. Then run `testing.check_store` again.
+
+Stored records keep their format, so there is no data to migrate, and nodes on 0.5 and 0.6 can share a store.
+
+If your own code used the timed write for records of its own, keep that query in your application. The store port is for Hellhound's records only.
+
+## Two login errors that never occurred
+
+**What changed.** `SubjectMismatch` and `EncryptedUnsignedIdToken` are removed from `hellhound.IdentityProblem`.
+
+**Why.** Nothing produced them. A login has no earlier subject to compare with, and every encrypted ID token is refused as `EncryptedIdTokenUnsupported`.
+
+**What to do.** Delete their branches. `RefreshedSubjectMismatch` and `UserinfoSubjectMismatch`, which do occur, are unchanged.
 
 ## PostgreSQL adapter 0.2.4
 

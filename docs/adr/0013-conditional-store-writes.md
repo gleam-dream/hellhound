@@ -2,6 +2,8 @@
 
 <a id="adr-0013"></a>
 
+> **Superseded in part by [ADR 0034](0034-the-store-has-two-write-conditions.md):** `AtVersionBefore`, `DeadlineElapsed` and the adapter's validity clock are removed.
+
 - **Decision:** accepted by the owner on 10 October 2026: retain three storage operations and replace `put(record, Option(version)) -> Result(Bool, StoreError)` with `put(record, WriteCondition) -> Result(WriteOutcome, StoreError)`. Conditions are `Absent`, `AtVersion(version)` and `AtVersionBefore(version, deadline)`. Outcomes are `Written`, `VersionConflict` and `DeadlineElapsed`.
 - **Ownership:** Hellhound selects protocol transitions and validity deadlines. Adapters retain opaque records and decide conditional writes atomically. A version mismatch or missing row takes precedence over time. A matching guarded replacement samples the adapter's wall clock under exclusive write authority after lock or queue waiting. Equality is expired. Refusals do not mutate the row.
 - **Time:** validity is separate from `Record.expires_at` retention and monotonic request budgets. The deadline protects the decision, not subsequent commit, acknowledgement or provider exchange. A write is confirmed only after the adapter knows it succeeded. Lost acknowledgement remains `StoreOutcomeUnknown`. Durable adapters document their clock and precision; cross-host synchronization and wall-clock steps remain operational concerns.

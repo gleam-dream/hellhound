@@ -7,23 +7,12 @@
 //// calls in isolated workers; timing out a write cannot prove it did not act.
 ////
 //// `Absent` inserts only a missing key. `AtVersion` replaces only the expected
-//// version. `AtVersionBefore` also requires the adapter's wall clock to be
-//// strictly before the supplied deadline. Check version first, then sample
-//// time under exclusive write authority, after any lock or queue wait.
-//// Missing rows and stale versions return `VersionConflict` even if expired.
-//// Refusals change no record. Only `AtVersionBefore` returns `DeadlineElapsed`.
+//// version. Check the version and write as one atomic step. A missing row and a
+//// stale version both answer `VersionConflict`, and a refusal changes no record.
 ////
-//// The deadline governs the protected decision, not commit acknowledgement
-//// or request completion. `Written` requires confirmation that the write
-//// succeeded. Lost acknowledgement remains `StoreOutcomeUnknown`.
-//// `Record.expires_at` governs retention and must not stand in for validity.
-//// The built-in store samples its configured Unix-second wall clock; durable
-//// adapters document their clock and precision. Hosts must synchronize clocks.
-////
-//// In PostgreSQL a guarded replacement can lock the row in a transaction,
-//// check its version, sample `clock_timestamp()`, and conditionally update.
-//// Transaction-start time and an UPDATE time predicate evaluated before a
-//// lock wait do not establish the required boundary. Test actual lock waits.
+//// `Written` requires confirmation that the write succeeded. A lost
+//// acknowledgement is `StoreOutcomeUnknown`. `Record.expires_at` says when
+//// `delete_expired` may delete the record; a write never checks it.
 ////
 //// ```gleam
 //// let records = store.new(
@@ -37,7 +26,7 @@
 //// ```
 ////
 //// `hellhound/testing.check_store` checks observable contract outcomes. Adapters
-//// also need queue/lock-wait and uncertain-commit tests for their own runtime.
+//// also need uncertain-commit tests for their own runtime.
 
 import gleam/option.{type Option}
 import gleam/time/timestamp.{type Timestamp}
@@ -51,16 +40,13 @@ pub type Record {
 pub type WriteCondition {
   Absent
   AtVersion(version: Int)
-  AtVersionBefore(version: Int, deadline: Timestamp)
 }
 
-/// A confirmed write or a confirmed refusal. Neither refusal changes the row.
+/// A confirmed write or a confirmed refusal. A refusal changes no record.
 pub type WriteOutcome {
   Written
   /// The key already exists for Absent, or the expected version is absent.
   VersionConflict
-  /// The version matched, but the protected clock sample reached the deadline.
-  DeadlineElapsed
 }
 
 pub type StoreError {
@@ -96,8 +82,8 @@ pub fn get(store: Store, key: String) -> Result(Option(Record), StoreError) {
   store.get(key)
 }
 
-/// Atomically write if the condition holds. See WriteCondition and the module
-/// contract for clock authority, refusal precedence and acknowledgement.
+/// Atomically write if the condition holds. The module documentation states
+/// the contract.
 pub fn put(
   store: Store,
   record: Record,
