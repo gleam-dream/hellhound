@@ -158,6 +158,7 @@ handle(Table, #{path := <<"/token">>, body := Body}) ->
                     %% A scripted error response does not consume the token.
                     case ets:lookup(Table, {script, {refresh, Rt}}) of
                         [{_, drop_refresh_token}] -> ets:insert(Table, {{refresh, Rt}, Grant});
+                        [{_, {token_field, <<"refresh_token">>, <<>>}}] -> ets:insert(Table, {{refresh, Rt}, Grant});
                         [{_, {status, _, _}}] -> ets:insert(Table, {{refresh, Rt}, Grant});
                         [{_, {delay_status, _, _, _}}] -> ets:insert(Table, {{refresh, Rt}, Grant});
                         _ -> ok

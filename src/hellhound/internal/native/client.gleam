@@ -195,8 +195,11 @@ pub fn refresh(
     Ok(#(snapshot, body)) ->
       protocol.Issued(
         brought: custody.brought(
-          decode.run(body, decode.at(["refresh_token"], decode.string))
-            |> option.from_result,
+          decode.run(
+            body,
+            decode.at(["refresh_token"], refresh_token_decoder()),
+          )
+            |> result.unwrap(None),
           sent: refresh_token,
           lifetime_stated: decode.run(
             body,
@@ -444,6 +447,15 @@ fn lifetime_decoder() -> decode.Decoder(Option(Int)) {
   })
 }
 
+/// An empty refresh token is none: it must not replace the one in use.
+fn refresh_token_decoder() -> decode.Decoder(Option(String)) {
+  use token <- decode.map(decode.optional(decode.string))
+  case token {
+    Some("") -> None
+    _ -> token
+  }
+}
+
 fn raw_token_decoder() -> decode.Decoder(RawToken) {
   let opt_string = decode.optional(decode.string)
   // Hellhound sends access tokens as Bearer tokens only (RFC 6750); a
@@ -469,7 +481,11 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
     None,
     lifetime_decoder(),
   )
-  use refresh_token <- decode.optional_field("refresh_token", None, opt_string)
+  use refresh_token <- decode.optional_field(
+    "refresh_token",
+    None,
+    refresh_token_decoder(),
+  )
   use id_token <- decode.optional_field("id_token", None, opt_string)
   use scopes <- decode.optional_field("scope", [], scopes_decoder())
   decode.success(RawToken(

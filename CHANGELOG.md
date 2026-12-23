@@ -70,6 +70,8 @@ minor version may break compatibility.
   empty one was stored. `[hellhound, login]` telemetry reports these logins as
   `exchange_failed` instead of `identity_rejected`, so **an alert on either count
   will move**.
+- An empty `refresh_token` in a token response counts as absent. Before, it
+  replaced the stored refresh token, and the next refresh signed the user out.
 - Token times with a fraction, which RFC 7519 allows, are accepted and count as
   their whole second. A fractional `iat` failed every login and access-token
   check with `MissingClaim("iat")`, a fractional `auth_time` failed a login with
