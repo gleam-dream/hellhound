@@ -1068,6 +1068,73 @@ pub fn logout_during_a_refused_refresh_ends_the_session_test() {
   support.provider_stop(provider)
 }
 
+/// The provider refuses the refresh ten seconds before the token expires;
+/// `meanwhile` runs before it answers.
+fn access_during_a_refusal(
+  meanwhile: fn(hellhound.Client, hellhound.Session, fn(Int) -> Nil) -> Nil,
+  control: fn(faults.Control) -> Nil,
+) -> Result(hellhound.Access, hellhound.SessionError) {
+  let provider = support.provider_start(support.Standard)
+  let base = support.now_seconds()
+  let clock = support.clock_new(base)
+  let #(settings, faults) = durable_settings(provider)
+  let client =
+    start(
+      settings
+      |> config.with_session_lifetime(
+        absolute: duration.seconds(295),
+        idle: duration.seconds(295),
+      )
+      |> with_clock(clock),
+    )
+  let session = logged_in(provider, client)
+  support.clock_set(clock, base + 290)
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.During(
+      fn() {
+        meanwhile(client, session, fn(seconds) {
+          support.clock_set(clock, base + seconds)
+        })
+        control(faults)
+      },
+      support.Status(429, "slow_down"),
+    ),
+  )
+  let result = hellhound.access_token(client, session)
+  assert support.token_requests(provider) == 2
+  hellhound.stop(client)
+  support.provider_stop(provider)
+  result
+}
+
+/// The logout is stored and the store then stops answering. Nobody can say
+/// that the session is alive, so its unexpired token is not handed out.
+pub fn a_logged_out_session_gets_no_token_while_the_store_is_silent_test() {
+  let result =
+    access_during_a_refusal(
+      fn(client, session, _) {
+        let assert Ok(_) =
+          hellhound.logout(client, session, hellhound.default_logout())
+        Nil
+      },
+      faults.outage_after(_, 0, faults.ReadsFail),
+    )
+  let assert Error(error) = result
+  assert hellhound.session_error_action(error) == hellhound.RetryLater
+}
+
+/// The session's absolute lifetime ends while the provider refuses the
+/// refresh. Its token has not expired yet, but the session has.
+pub fn a_session_that_expires_during_a_refused_refresh_gets_no_token_test() {
+  let result =
+    access_during_a_refusal(fn(_, _, set_clock) { set_clock(296) }, fn(_) {
+      Nil
+    })
+  assert result == Error(hellhound.SessionNotFound)
+}
+
 /// An idle session ends in custody: it can no longer be restored, and its
 /// tokens are gone.
 pub fn idle_sessions_end_test() {
