@@ -27,10 +27,10 @@ import gleam/uri
 import hellhound/assertion.{type Assertion}
 import hellhound/config
 import hellhound/internal/redacted.{type Redacted}
-import hellhound/internal/secure
 import hellhound/internal/transport
 import hellhound/internal/trust
 import hellhound/telemetry.{type Evidence, type TransportReason}
+import http_gun/destination
 import sinal/correlation.{type Correlation}
 
 pub type Options {
@@ -97,10 +97,10 @@ pub fn new(options: Options) -> Result(Client, ConfigError) {
   use _ <- result.try(case options.allowed_hosts {
     None -> Ok(Nil)
     Some(hosts) ->
-      case list.all(hosts, secure.valid_host) {
-        True -> Ok(Nil)
-        False -> Error(InvalidHost)
-      }
+      destination.only_hosts(destination.default(), hosts)
+      |> destination.validate
+      |> result.replace(Nil)
+      |> result.replace_error(InvalidHost)
   })
   use trust <- result.try(case options.trust {
     config.SystemTrust -> Ok(transport.SystemTrust)

@@ -67,6 +67,7 @@ import hellhound/internal/settings.{type Settings, Settings}
 import hellhound/internal/signing_key
 import hellhound/internal/trust
 import hellhound/store.{type Store}
+import http_gun/destination
 
 /// A Hellhound configuration. Build it with `new`, `service_client` or
 /// `resource_server` and the `with_*` setters.
@@ -385,8 +386,11 @@ pub fn with_destinations(config: Config, policy: DestinationPolicy) -> Config {
   })
 }
 
-/// Provider requests may reach only these host names (case-insensitive). An
-/// entry that is not a bare host name is refused as `InvalidAllowedHost`.
+/// Provider requests may reach only these hosts (case-insensitive). An entry
+/// is `"host"`, for every port, or `"host:port"`, for one; write an IPv6
+/// address with a port as `"[::1]:8443"`. Wildcards are not supported. HTTP
+/// Gun's `destination.only_hosts` owns the rule; `hellhound.new` reports an
+/// entry it does not accept as `InvalidAllowedHost`.
 pub fn with_allowed_hosts(config: Config, hosts: List(String)) -> Config {
   Settings(..config, allowed_hosts: Some(list.map(hosts, string.lowercase)))
 }
@@ -665,7 +669,11 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
     None -> []
     Some(hosts) ->
       hosts
-      |> list.filter(fn(host) { !secure.valid_host(host) })
+      |> list.filter(fn(host) {
+        destination.only_hosts(destination.default(), [host])
+        |> destination.validate
+        |> result.is_error
+      })
       |> list.map(InvalidAllowedHost)
   }
   case

@@ -20,10 +20,11 @@ minor version may break compatibility.
   while the provider is refusing its refresh. It answers `SessionNotFound`, and
   so do `refresh`, `current_identity` and `userinfo`, which answered
   `SessionStoreUnavailable`.
-- `config.with_allowed_hosts` accepted entries that are no host name, such as
-  `idp.example?b` or `user@idp.example`. They never matched a request. `new` now
-  refuses them as `InvalidAllowedHost`, so **a client whose list holds such an
-  entry no longer starts**: correct or delete the entry.
+- `new` names an entry of `config.with_allowed_hosts` that is no host, such as
+  `idp.example?b`, as `InvalidAllowedHost`. Before, `start` failed with
+  `ProcessStartFailed`, which did not say why.
+- `config.with_allowed_hosts` and `exchange.Options.allowed_hosts` accept
+  `host:port`, for one port, and IPv6 addresses, as HTTP Gun does.
 - `testing.with_trust_anchor`: several starts that share a directory on a busy
   machine no longer fail with `AnchorLocked` because another start is still
   creating or checking its keys. The lock now covers only the file reads and
