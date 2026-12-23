@@ -24,9 +24,13 @@ minor version may break compatibility.
   machine no longer fail with `AnchorLocked` because another start is still
   creating or checking its keys. The lock now covers only the file reads and
   writes.
-- A login response without an access token is reported as
-  `ExchangeOutcomeUnknown`, like any other unusable response. It was reported as
-  `IdentityRejected(MalformedIdToken)`, although the ID token was fine.
+- A token response without an access token, or with an empty one, is reported like
+  any other unusable response: `ExchangeOutcomeUnknown` for a login, and
+  `RefreshQuarantined` for a refresh. A login without one was reported as
+  `IdentityRejected(MalformedIdToken)`, although the ID token was fine, and an
+  empty one was stored. `[hellhound, login]` telemetry reports these logins as
+  `exchange_failed` instead of `identity_rejected`, so **an alert on either count
+  will move**.
 - **A store outage during a refresh no longer loses the sign-in.** When the
   custody store failed after the provider had returned new tokens, Hellhound
   answered `SessionStoreUnavailable` and dropped them, and the user had to sign
