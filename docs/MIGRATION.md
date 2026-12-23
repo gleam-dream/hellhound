@@ -118,7 +118,7 @@ No session error has the action `Recover` any more. Keep the branch for logins: 
 
 **What users can notice**
 
-- **After a crash during a refresh**, the session answers `RefreshInProgress`, or an access token that is still valid, for about two minutes: 97 s with the default timeouts, at most 117 s. Then the user signs in again. In 0.5 that came after about 26 s, also when the refresh was only slow.
+- **After a crash during a refresh**, the session answers `RefreshInProgress`, or an access token that is still valid, for about two minutes: 97 s with the default timeouts, at most 117 s, if the clocks of your nodes agree. Then the user signs in again. The same happens after an exception in the refresh once the provider has answered. In 0.5 that came after about 26 s, also when the refresh was only slow.
 - **When the store is silent for about a minute after the provider answered**, the new refresh token is revoked, and the user signs in again. At some providers a revocation also signs the user out on other devices.
 - **With a provider that needs more than 30 s** for a token request, every refresh makes the user sign in again. Inside a refresh, longer values of `config.with_request_timeout` and `config.with_store_timeout` are shortened to 30 s and 5 s. No configuration is refused, and all other requests keep your values.
 
