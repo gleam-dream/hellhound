@@ -462,6 +462,86 @@ pub fn repeated_recovery_past_the_absolute_lifetime_returns_nothing_test() {
   assert repeated == Error(hellhound.SessionNotFound)
 }
 
+/// A recovery stays valid however many refreshes follow it: it answers with
+/// the session's current tokens and calls no provider.
+pub fn an_old_recovery_answers_with_the_current_tokens_test() {
+  let provider = support.provider_start(support.Standard)
+  let #(client, control) = durable_client(provider)
+  let session = logged_in(provider, client)
+  faults.lose_ack_of(control, 2)
+  let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
+    hellhound.refresh(client, session)
+  let assert Ok(first) = hellhound.recover_refresh(client, recovery)
+  let last =
+    list.fold(list.repeat(Nil, 9), first, fn(access, _) {
+      let assert Ok(next) = hellhound.refresh(client, access.session)
+      next
+    })
+  let requests = support.token_requests(provider)
+  let assert Ok(recovered) = hellhound.recover_refresh(client, recovery)
+  assert token(recovered) == token(last)
+  assert support.token_requests(provider) == requests
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// Storing a refresh is not a use: once the idle period that began with the
+/// refresh has passed, recovery returns nothing and revives nothing.
+pub fn recovery_does_not_revive_an_idle_session_test() {
+  let provider = support.provider_start(support.Standard)
+  let base = support.now_seconds()
+  let clock = support.clock_new(base)
+  let #(settings, control) = durable_settings(provider)
+  let client = start(with_idle_minute(settings) |> with_clock(clock))
+  let session = logged_in(provider, client)
+  // Less than the coalescing of idle writes: only the refresh records it.
+  support.clock_set(clock, base + 5)
+  faults.outage_after(control, 1, faults.WritesFail)
+  let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
+    hellhound.refresh(client, session)
+  faults.end_outage(control)
+  support.clock_set(clock, base + 64)
+  let assert Ok(_) = hellhound.recover_refresh(client, recovery)
+  support.clock_set(clock, base + 65)
+  assert hellhound.recover_refresh(client, recovery)
+    == Error(hellhound.SessionNotFound)
+  assert hellhound.restore_session(client, hellhound.session_reference(session))
+    == Error(hellhound.SessionNotFound)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// The session's end is reported as such, not as a store failure.
+pub fn a_session_that_ends_during_a_refused_refresh_is_not_found_test() {
+  let provider = support.provider_start(support.Standard)
+  let base = support.now_seconds()
+  let clock = support.clock_new(base)
+  let client = start(with_idle_minute(settings(provider)) |> with_clock(clock))
+  let session = logged_in(provider, client)
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.DelayStatus(600, 400, "invalid_request"),
+  )
+  process.spawn(fn() {
+    process.sleep(200)
+    support.clock_set(clock, base + 60)
+  })
+  let result = hellhound.refresh(client, session)
+  assert support.token_requests(provider) == 2
+  assert result == Error(hellhound.SessionNotFound)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+fn with_idle_minute(settings: config.Config) -> config.Config {
+  config.with_session_lifetime(
+    settings,
+    absolute: duration.hours(1),
+    idle: duration.seconds(60),
+  )
+}
+
 pub fn foreign_sessions_are_rejected_before_any_call_test() {
   let provider_a = support.provider_start(support.Standard)
   let provider_b = support.provider_start(support.Standard)
