@@ -15,6 +15,7 @@ import hellhound/internal/refresher
 import hellhound/internal/sealed
 import hellhound/internal/secure
 import hellhound_store_support as faults
+import hellhound_test_support as support
 
 type Event {
   Revoked(String)
@@ -109,6 +110,18 @@ fn refresh_answered(
   answer: fn(custody.Dispatch) -> refresher.Called(Nil),
   during: fn(faults.Control) -> Nil,
 ) -> Run {
+  refresh_revoking(work_ms, call_ms, answer, during, fn(_) { Ok(Nil) })
+}
+
+/// `revoke` answers the n-th revocation request, counted from 1.
+fn refresh_revoking(
+  work_ms: Int,
+  call_ms: Int,
+  answer: fn(custody.Dispatch) -> refresher.Called(Nil),
+  during: fn(faults.Control) -> Nil,
+  revoke: fn(Int) -> Result(Nil, refresher.NotRevoked),
+) -> Run {
+  let requests = support.clock_new(0)
   let #(store, control) = faults.memory()
   let now = fn() {
     let #(seconds, _) =
@@ -163,7 +176,8 @@ fn refresh_answered(
         revoke: fn(token) {
           let assert [#("token", token), ..] = custody.revocation_form(token)
           process.send(events, Revoked(token))
-          Ok(Nil)
+          support.clock_set(requests, support.clock_read(requests) + 1)
+          revoke(support.clock_read(requests))
         },
         ended: fn(end) { process.send(events, Ended(end)) },
       ),
@@ -360,3 +374,57 @@ fn suspend(pid: process.Pid) -> process.Pid
 
 @external(erlang, "sys", "resume")
 fn resume(pid: process.Pid) -> process.Pid
+
+/// The provider does not answer the first revocation request. The token is
+/// still held, so the request is repeated.
+pub fn a_failed_revocation_is_repeated_test() {
+  let run =
+    refresh_revoking(
+      10_000,
+      0,
+      refused(Some("rt-2")),
+      fn(_) { Nil },
+      fn(request) {
+        case request {
+          1 -> Error(refresher.RevocationFailed)
+          _ -> Ok(Nil)
+        }
+      },
+    )
+  assert process.receive(run.events, 1000) == Ok(Revoked("rt-2"))
+  assert process.receive(run.events, 4000) == Ok(Revoked("rt-2"))
+  assert process.receive(run.events, 1000)
+    == Ok(Ended(refresher.RefreshTokenRevoked))
+}
+
+/// The repeats end in time, and the end says that the token is still valid.
+pub fn a_revocation_is_not_repeated_past_the_hold_test() {
+  let run =
+    refresh_revoking(3000, 0, refused(Some("rt-2")), fn(_) { Nil }, fn(_) {
+      Error(refresher.RevocationFailed)
+    })
+  assert end_of(run) == refresher.RefreshTokenLeft(refresher.RevocationFailed)
+  assert secure.monotonic_ms() - run.started <= 3000
+}
+
+/// A client that stops does not wait for more revocation requests.
+pub fn a_stop_ends_the_repeats_of_a_revocation_test() {
+  let run =
+    refresh_revoking(60_000, 0, refused(Some("rt-2")), fn(_) { Nil }, fn(_) {
+      Error(refresher.RevocationFailed)
+    })
+  let assert Ok(Revoked(_)) = process.receive(run.events, 1000)
+  let stopping = secure.monotonic_ms()
+  process.unlink(run.supervisor)
+  process.send_exit(run.supervisor)
+  assert end_of(run) == refresher.RefreshTokenLeft(refresher.RevocationFailed)
+  assert secure.monotonic_ms() - stopping < 1000
+}
+
+fn end_of(run: Run) -> refresher.End {
+  case process.receive(run.events, 10_000) {
+    Ok(Ended(end)) -> end
+    Ok(Revoked(_)) -> end_of(run)
+    Error(Nil) -> panic as "the refresh did not end"
+  }
+}
