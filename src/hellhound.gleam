@@ -2492,10 +2492,8 @@ fn verdict(
   renewal: Renewal,
   result: Result(Current, SessionError),
 ) -> provider.Verdict {
+  use <- option.lazy_unwrap(renewal.unsettled)
   case renewal.dispatched, result {
-    // The store did not confirm the settlement, and the provider's fault
-    // is still the provider's.
-    _, _ if renewal.unsettled_fault -> provider.Faulted
     False, _ -> provider.NothingLearned
     // The outcome is unknown, or the provider asked this node to slow down.
     True, Error(RefreshQuarantined(ProviderOutcomeUnknown))
@@ -2557,10 +2555,10 @@ type Renewal {
     /// Whether this attempt held the reservation and called the provider
     /// client, as opposed to waiting, joining or being refused a reservation.
     dispatched: Bool,
-    /// The provider's outcome was unknown, or it rate-limited, and custody
-    /// did not confirm the settlement, so `result` reports the store. The
-    /// renewal circuit still has to hear of the provider.
-    unsettled_fault: Bool,
+    /// Custody did not confirm the settlement, so `result` reports the store
+    /// or the ended session. What the renewal circuit hears instead: a fault
+    /// of the provider is still the provider's.
+    unsettled: Option(provider.Verdict),
   )
 }
 
@@ -2574,7 +2572,7 @@ fn undispatched(
     outcome:,
     claims: telemetry.NotReturned,
     dispatched: False,
-    unsettled_fault: False,
+    unsettled: None,
   )
 }
 
@@ -2701,13 +2699,7 @@ fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
   let outcome =
     native.refresh(client.backend, refresh_token: dispatch.refresh_token)
   let dispatched = fn(result, outcome, claims) {
-    Renewal(
-      result:,
-      outcome:,
-      claims:,
-      dispatched: True,
-      unsettled_fault: False,
-    )
+    Renewal(result:, outcome:, claims:, dispatched: True, unsettled: None)
   }
   let settle = fn(settlement, error, event) {
     case
@@ -2722,15 +2714,20 @@ fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
       // Unsettled: the lease will run out and quarantine the generation.
       False ->
         Renewal(
-          result: Error(SessionStoreUnavailable),
+          // The settlement also fails when the session has ended, for
+          // example by a logout during the refresh.
+          result: case load(client, dispatch.reference) {
+            Error(error) -> Error(error)
+            Ok(_) -> Error(SessionStoreUnavailable)
+          },
           outcome: Some(telemetry.RefreshUnavailable),
           claims: telemetry.NotReturned,
           dispatched: True,
-          unsettled_fault: case error {
+          unsettled: Some(case error {
             RefreshQuarantined(ProviderOutcomeUnknown) | RefreshRateLimited ->
-              True
-            _ -> False
-          },
+              provider.Faulted
+            _ -> provider.NothingLearned
+          }),
         )
     }
   }
@@ -2809,6 +2806,7 @@ fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
               provider: client.provider,
               dispatch_id: dispatch.dispatch_id,
               command_id: dispatch.command_id,
+              revision: dispatch.revision,
               update:,
             )
           case identity_from(dispatch.identity) {
@@ -2945,9 +2943,9 @@ fn publish(
 /// Resubmit an unconfirmed publication. The provider is not called; custody
 /// returns the published session if it already accepted it, so repeating the
 /// call is safe. While the store still fails it returns `RefreshUnconfirmed`
-/// again. Past the session's absolute lifetime it returns
-/// `SessionNotFound`. Recover promptly: custody remembers the session's last
-/// eight publications, and answers an older one with `RefreshQuarantined`.
+/// again. Once the session has ended, by logout or by its absolute or idle
+/// lifetime, it returns `SessionNotFound`. Repeating an old recovery returns
+/// the session's current tokens.
 pub fn recover_refresh(
   client: Client,
   recovery: RefreshRecovery,

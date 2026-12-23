@@ -33,16 +33,6 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: experimental-features = nix-command flakes
-      - name: Record source revisions
-        run: |
-          mkdir -p build/ci
-          {
-            git rev-parse HEAD
-            for manifest in manifest.toml consumer/manifest.toml relay_consumer/manifest.toml integrations/hellhound_postgres/manifest.toml; do
-              printf '\n%s\n' "$manifest"
-              cat "$manifest"
-            done
-          } > build/ci/revisions.txt
       - uses: ./hellhound/.github/actions/dependencies
         with:
           scope: conformance
@@ -51,7 +41,7 @@ jobs:
             consumer
       - name: Prepare independent suite dependencies
         run: |
-          google-chrome --version | tee build/ci/browser-version.txt
+          google-chrome --version
           nix develop -c sh -c 'cd consumer/browser && npm ci --no-fund --no-audit'
           echo '127.0.0.1 localhost.emobix.co.uk' | sudo tee -a /etc/hosts
       - name: Run selected OpenID plans
@@ -60,6 +50,7 @@ jobs:
           HELLHOUND_CONFORMANCE_POLICY: ${{ inputs.policy }}
         run: |
           set -o pipefail
+          mkdir -p build/ci
           nix develop -c scripts/conformance-check "$PLANS" 2>&1 | tee build/ci/conformance.log
       - name: Retain raw module verdicts
         if: always()

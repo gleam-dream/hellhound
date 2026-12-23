@@ -27,7 +27,6 @@
           settings.global.excludes = [
             "**/*.pdf"
             ".render/**"
-            "docs/evidence/**" # Frozen regression receipts retain their original bytes.
             "test_negative/**" # Deliberately invalid compiler fixtures.
           ];
           programs.gleam.enable = true;
