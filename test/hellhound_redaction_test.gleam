@@ -7,6 +7,7 @@ import gleam/http/response
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import gleam/time/duration
 import hellhound
 import hellhound/config
 import hellhound/internal/custody
@@ -14,11 +15,13 @@ import hellhound/internal/login
 import hellhound_login_test.{callback, param, start}
 import hellhound_test_support as support
 
-@external(erlang, "hellhound_capture_ffi", "start")
-fn capture_start() -> Nil
+/// Capture while the function runs; the capture ends with it, even when an
+/// assertion fails.
+@external(erlang, "hellhound_capture_ffi", "during")
+fn capture(run: fn() -> a) -> a
 
-@external(erlang, "hellhound_capture_ffi", "stop")
-fn capture_stop() -> Nil
+@external(erlang, "hellhound_capture_ffi", "events")
+fn captured_events() -> List(String)
 
 @external(erlang, "hellhound_capture_ffi", "contains")
 fn captured(needle: String) -> Bool
@@ -35,7 +38,7 @@ fn cookie_of(redirect: hellhound.LoginRedirect) -> String {
 }
 
 pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
-  capture_start()
+  use <- capture
   let provider = support.provider_start(support.Standard)
   support.set_claims(
     provider,
@@ -128,6 +131,20 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
   support.script(provider, support.Userinfo, support.Sub("SENTINEL-OTHER-SUB"))
   let info = hellhound.userinfo(client, session)
 
+  // The other two operations that emit an event.
+  let #(r6, s6) = run("SENTINEL-CODE-CURRENT", None)
+  let assert Ok(other) = r6
+  let assert Ok(other_access) = hellhound.access_token(client, other)
+  let other_refresh_tokens = support.refresh_tokens(provider)
+  let assert Ok(bound) = hellhound.claims_age(client, duration.minutes(30))
+  let assert Ok(_) = hellhound.current_identity(client, other, bound)
+  let assert Ok(_) = hellhound.logout(client, other, hellhound.default_logout())
+  assert captured_events()
+    == [
+      "hellhound.current_identity", "hellhound.http.request", "hellhound.login",
+      "hellhound.logout", "hellhound.refresh",
+    ]
+
   let errors =
     [
       string.inspect(r1),
@@ -140,7 +157,7 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
     ]
     |> string.join("\n")
   let secrets =
-    list.flatten([s1, s2, s3, s4, s5])
+    list.flatten([s1, s2, s3, s4, s5, s6])
     |> list.append([
       "SENTINEL-CLIENT-SECRET",
       "SENTINEL-CLAIM-NAME",
@@ -149,14 +166,15 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
       "SENTINEL-PROVIDER-DESC",
       "SENTINEL-OTHER-SUB",
       hellhound.access_token_value(access),
+      hellhound.access_token_value(other_access.token),
       refresh_token,
     ])
     |> list.append(issued_refresh_tokens)
+    |> list.append(other_refresh_tokens)
   list.each(secrets, fn(secret) {
     assert #(secret, string.contains(errors, secret)) == #(secret, False)
     assert #(secret, captured(secret)) == #(secret, False)
   })
-  capture_stop()
   hellhound.stop(client)
   support.provider_stop(provider)
 }

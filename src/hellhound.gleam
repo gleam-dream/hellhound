@@ -1516,7 +1516,7 @@ fn accept_identity(
   use _ <- result.try(case material.max_age {
     None -> Ok(Nil)
     Some(max_age) ->
-      case protocol.int_claim(claims, "auth_time") {
+      case protocol.time_claim(claims, "auth_time") {
         Some(auth_time) -> {
           let age = client.settings.clock() - auth_time
           // A future authentication time is not a recent authentication,
@@ -1529,10 +1529,6 @@ fn accept_identity(
         }
         None -> Error(AuthenticationTooOld)
       }
-  })
-  use _ <- result.try(case response.access_token {
-    Some(_) -> Ok(Nil)
-    None -> Error(MalformedIdToken)
   })
   // The verified payload, exactly as signed, is what custody seals.
   use claims_json <- result.try(
@@ -1623,7 +1619,7 @@ pub fn preferred_username(identity: VerifiedIdentity) -> Option(String) {
 /// `auth_time` of the login, when the provider included it. Read from the
 /// login claims: a refresh never changes it.
 pub fn authentication_time(identity: VerifiedIdentity) -> Option(Timestamp) {
-  protocol.int_claim(redacted.reveal(identity.login), "auth_time")
+  protocol.time_claim(redacted.reveal(identity.login), "auth_time")
   |> option.map(timestamp.from_unix_seconds)
 }
 
@@ -1691,7 +1687,7 @@ fn identity_of(entry: custody.Entry) -> Result(VerifiedIdentity, SessionError) {
 /// claim; a record without it reads as issued at the epoch, which is past
 /// every bound.
 fn claims_issued_at(identity: VerifiedIdentity) -> Int {
-  protocol.int_claim(redacted.reveal(identity.claims), "iat")
+  protocol.time_claim(redacted.reveal(identity.claims), "iat")
   |> option.unwrap(0)
 }
 
@@ -1748,7 +1744,7 @@ fn install(
   let now = client.settings.clock()
   let tokens =
     custody.Tokens(
-      access_token: option.unwrap(response.access_token, ""),
+      access_token: response.access_token,
       token_type: response.token_type,
       expires_at: option.map(response.expires_in, fn(s) { now + s }),
       refresh_token: response.refresh_token,
@@ -1770,7 +1766,7 @@ fn install(
       identity: sealed_identity,
       evidence: custody.Evidence(
         nonce: material.nonce,
-        auth_time: protocol.int_claim(
+        auth_time: protocol.time_claim(
           redacted.reveal(identity.claims),
           "auth_time",
         ),
@@ -2838,10 +2834,6 @@ fn refreshed_update(
   dispatch: custody.Dispatch,
   response: protocol.TokenResponse,
 ) -> Result(custody.Update, RefreshValidationError) {
-  use access <- result.try(case response.access_token {
-    Some(token) -> Ok(token)
-    None -> Error(RefreshResponseMalformed)
-  })
   let client_id = client.settings.client_id
   use id_token <- result.try(case response.id_token {
     Some(id_token) -> {
@@ -2874,7 +2866,7 @@ fn refreshed_update(
       })
       use _ <- result.try(
         case
-          protocol.int_claim(claims, "auth_time"),
+          protocol.time_claim(claims, "auth_time"),
           dispatch.evidence.auth_time
         {
           Some(new), Some(old) if new != old ->
@@ -2899,7 +2891,7 @@ fn refreshed_update(
   })
   let now = client.settings.clock()
   Ok(custody.Update(
-    access_token: access,
+    access_token: response.access_token,
     token_type: response.token_type,
     expires_at: option.map(response.expires_in, fn(s) { now + s }),
     refresh_token: case response.refresh_token {
@@ -3163,15 +3155,17 @@ pub fn client_credentials(
   )
   let now = client.settings.clock()
   case native.client_credentials(client.backend, scopes) {
-    Ok(protocol.TokenResponse(access_token: Some(token), ..) as response) ->
+    Ok(response) ->
       Ok(ClientToken(
-        access_token: new_access_token(token, response.token_type),
+        access_token: new_access_token(
+          response.access_token,
+          response.token_type,
+        ),
         expires_at: option.map(response.expires_in, fn(s) {
           timestamp.from_unix_seconds(now + s)
         }),
         scopes: response.scopes,
       ))
-    Ok(_) -> Error(ClientCredentialsOutcomeUnknown)
     Error(failure) ->
       Error(case failure {
         protocol.NotReady

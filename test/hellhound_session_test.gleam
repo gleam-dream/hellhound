@@ -209,6 +209,7 @@ pub fn uncertain_and_invalid_refresh_outcomes_quarantine_test() {
     #(support.Status(503, "temporarily_unavailable"), "provider"),
     #(support.Close, "provider"),
     #(support.MalformedJson, "RefreshResponseMalformed"),
+    #(support.OmitAccessToken, "RefreshResponseMalformed"),
     // Tokens Hellhound cannot use as Bearer tokens, or a negative lifetime.
     #(support.TokenField("token_type", "DPoP"), "RefreshResponseMalformed"),
     #(support.TokenIntField("expires_in", -5), "RefreshResponseMalformed"),
@@ -733,6 +734,19 @@ pub fn introspection_checks_exp_strictly_test() {
   support.clock_set(clock, expires_at - 1)
   let assert Ok(hellhound.ActiveToken(_)) =
     hellhound.introspect(client, "active-token")
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// `exp` is a NumericDate, which may have a fraction (RFC 7662, RFC 7519).
+pub fn introspection_reads_a_fractional_exp_test() {
+  let provider = support.provider_start(support.Standard)
+  support.set_fractional_introspection_expiry(provider, 2_000_000_000.5)
+  let clock = support.clock_new(1_999_999_999)
+  let client = start(settings(provider) |> with_clock(clock))
+  let assert Ok(hellhound.ActiveToken(info)) =
+    hellhound.introspect(client, "active-token")
+  assert info.expires_at == Some(timestamp.from_unix_seconds(2_000_000_000))
   hellhound.stop(client)
   support.provider_stop(provider)
 }

@@ -21,12 +21,6 @@ minor version may break compatibility.
   removed. No login could answer them. See the
   [migration guide](docs/MIGRATION.md#two-login-errors-that-never-occurred).
 
-### Changed
-
-- Depends on `http_gun >= 0.4.0 and < 0.6.0`, admitting HTTP Gun 0.5. HTTP
-  Gun 0.5 breaks only `http_gun/testing`, which Hellhound does not use; the
-  public API is unchanged. The lock moves to HTTP Gun 0.5.0 and Sinal 0.3.1.
-
 ### Fixed
 
 - `access_token` no longer returns the old token when a logout ends the session
@@ -37,6 +31,9 @@ minor version may break compatibility.
   machine no longer fail with `AnchorLocked` because another start is still
   creating or checking its keys. The lock now covers only the file reads and
   writes.
+- A login response without an access token is reported as
+  `ExchangeOutcomeUnknown`, like any other unusable response. It was reported as
+  `IdentityRejected(MalformedIdToken)`, although the ID token was fine.
 - **A store outage during a refresh no longer loses the sign-in.** When the
   custody store failed after the provider had returned new tokens, Hellhound
   answered `SessionStoreUnavailable` and dropped them, and the user had to sign
@@ -46,12 +43,31 @@ minor version may break compatibility.
   `userinfo` can return it where they used the old, still valid access token
   before. `[hellhound, refresh]` telemetry reports these refreshes as
   `unconfirmed` instead of `unavailable`.
+- Token times with a fraction, which RFC 7519 allows, are accepted and count as
+  their whole second. A fractional `iat` failed every login and access-token
+  check with `MissingClaim("iat")`, a fractional `auth_time` failed a login with
+  `max_age`, and a fractional `exp`, `iat` or `nbf` failed an introspection.
 - `recover_refresh` no longer returns tokens for a session past its absolute or
   idle lifetime, and no longer revives an idle one. It answers
   `SessionNotFound`, as every other use of the session does.
 - `recover_refresh` with an old recovery returns the session's current tokens
   however many refreshes followed. After eight, it answered
   `RefreshQuarantined` for a session that still worked.
+
+## 0.5.2
+
+### Changed
+
+- Depends on `http_gun >= 0.4.0 and < 0.6.0`, admitting HTTP Gun 0.5. HTTP
+  Gun 0.5 breaks only `http_gun/testing`, which Hellhound does not use; the
+  public API is unchanged. The lock moves to HTTP Gun 0.5.0 and Sinal 0.3.1.
+
+## 0.5.1
+
+### Fixed
+
+- Hellhound no longer calls `string.byte_size`, which `gleam_stdlib` deprecates.
+  No behavior changes.
 
 ## 0.5.0
 

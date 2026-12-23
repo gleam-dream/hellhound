@@ -128,6 +128,12 @@ pub fn token_requests(provider: Provider) -> Int
 @external(erlang, "hellhound_test_provider", "set_introspection_expiry")
 pub fn set_introspection_expiry(provider: Provider, expires_at: Int) -> Nil
 
+@external(erlang, "hellhound_test_provider", "set_introspection_expiry")
+pub fn set_fractional_introspection_expiry(
+  provider: Provider,
+  expires_at: Float,
+) -> Nil
+
 @external(erlang, "hellhound_test_provider", "set_claims")
 pub fn set_claims(provider: Provider, claims: Dict(String, String)) -> Nil
 
@@ -148,6 +154,7 @@ pub type Behaviour {
   Close
   MalformedJson
   IdToken(String)
+  OmitAccessToken
   OmitIdToken
   DropRefreshToken
   /// Leave `scope` out of the token response (RFC 6749 §5.1 allows it when
@@ -307,9 +314,6 @@ pub type Canned {
   ControlInHeader
   SignedChunkSize
   Gzip
-  ErrorBody
-  HtmlError
-  BadJson
   Truncated
   BadStatus
 }
@@ -331,7 +335,7 @@ pub fn server_stop(server: TestServer) -> Nil
 pub fn ca_der() -> BitArray
 
 /// The oidcc adapter term trusting the test CA and allowing loopback, for
-/// Erlang probes that call raw oidcc.
+/// the raw oidcc side of the differential.
 pub fn test_adapter(timeout_ms: Int) -> Dynamic {
   oidcc_transport.adapter(
     transport.Policy(
@@ -340,11 +344,6 @@ pub fn test_adapter(timeout_ms: Int) -> Dynamic {
       timeout_ms:,
     ),
   )
-}
-
-/// As `test_adapter` but with the default destination policy.
-pub fn strict_adapter() -> Dynamic {
-  oidcc_transport.adapter(transport.policy(transport.Anchors([ca_der()])))
 }
 
 pub fn now_seconds() -> Int {

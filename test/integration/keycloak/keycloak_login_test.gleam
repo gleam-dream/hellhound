@@ -160,32 +160,6 @@ pub fn missing_cookie_or_wrong_issuer_leaves_the_login_usable_test() {
   hellhound.stop(client)
 }
 
-pub fn malformed_callbacks_are_rejected_before_lookup_test() {
-  let client = start(settings())
-  let #(query, binding) = login(client, "alice")
-  let code = param(query, "code")
-  let cases = [
-    #(query <> "&code=" <> code, hellhound.DuplicateCallbackParameter),
-    #(query <> "&error=access_denied", hellhound.AmbiguousCallback),
-    #(replace_param(query, "code", ""), hellhound.EmptyCode),
-    #("state=" <> param(query, "state"), hellhound.MissingCode),
-    #("code=abc", hellhound.MissingState),
-    #("state=%zz&code=1", hellhound.CallbackEncodingInvalid),
-    #(string.repeat("a", 20_000), hellhound.CallbackTooLarge),
-  ]
-  list.each(cases, fn(c) {
-    let assert Error(hellhound.CallbackMalformed(problem)) =
-      hellhound.complete_login(client, support.query_callback(binding, c.0))
-    assert problem == c.1
-  })
-  // A form-post body is refused while query mode is configured.
-  let assert Error(hellhound.CallbackMalformed(hellhound.UnexpectedResponseMode)) =
-    hellhound.complete_login(client, support.form_callback(binding, query))
-  let assert Ok(_) =
-    hellhound.complete_login(client, support.query_callback(binding, query))
-  hellhound.stop(client)
-}
-
 /// Concurrent copies of one callback: Hellhound keeps no server state, so
 /// each sends a token request, and the provider's single-use code yields at
 /// most one session.

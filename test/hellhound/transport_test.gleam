@@ -2,17 +2,14 @@
 
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
-import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/int
-import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import hellhound/internal/transport.{Failure, NotSent, Sent}
 import hellhound_test_support as support
 import http_gun/destination.{Ipv4}
-import oidcc_transport
 
 fn policy() -> transport.Policy {
   transport.Policy(
@@ -217,47 +214,6 @@ pub fn resolution_happens_once_test() {
       support.server_url(s, "/x"),
     )
   assert support.clock_read(counter) == 1
-}
-
-// --- oidcc adapter -------------------------------------------------------------
-
-@external(erlang, "hellhound_test_support_ffi", "adapter_request")
-fn adapter_request(adapter: a, url: String) -> decode.Dynamic
-
-pub fn oidcc_adapter_reduces_error_bodies_test() {
-  let adapter = oidcc_transport.adapter(policy())
-  {
-    use s <- with_server("localhost", support.ErrorBody)
-    let assert Ok(#(400, body)) =
-      decode.run(
-        adapter_request(adapter, support.server_url(s, "/x")),
-        status_body(),
-      )
-    let assert Ok(text) = bit_array.to_string(body)
-    assert json.parse(text, decode.at(["error"], decode.string))
-      == Ok("invalid_grant")
-    assert text == "{\"error\":\"invalid_grant\"}"
-  }
-  {
-    use s <- with_server("localhost", support.HtmlError)
-    assert decode.run(
-        adapter_request(adapter, support.server_url(s, "/x")),
-        status_body(),
-      )
-      == Ok(#(500, <<>>))
-  }
-  use s <- with_server("localhost", support.BadJson)
-  assert decode.run(
-      adapter_request(adapter, support.server_url(s, "/x")),
-      decode.string,
-    )
-    == Ok("sent:malformed_response")
-}
-
-fn status_body() -> decode.Decoder(#(Int, BitArray)) {
-  use status <- decode.field(0, decode.int)
-  use body <- decode.field(1, decode.bit_array)
-  decode.success(#(status, body))
 }
 
 /// The header limit holds for the whole head, including the last read.

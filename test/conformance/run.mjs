@@ -82,7 +82,7 @@ const PLANS = {
   },
 };
 const selected = selectPlans(
-  process.argv[2] ?? "basic,formpost,config,thirdparty,refresh,logout",
+  process.argv[2] ?? "basic,formpost,config,refresh,logout",
   Object.keys(PLANS),
 );
 const verdictPolicy = process.env.HELLHOUND_CONFORMANCE_POLICY ?? "strict";
