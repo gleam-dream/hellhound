@@ -24,6 +24,7 @@
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/atom
+import gleam/list
 import gleam/option.{type Option}
 import sinal
 import sinal/correlation.{type Correlation}
@@ -172,7 +173,10 @@ fn outcome_field() -> fields.Fields(Outcome) {
     use evidence <- decode.field(1, atom.decoder())
     use reason <- decode.field(2, atom.decoder())
     let reason = atom.to_string(reason)
-    let found = find_reason(transport_reasons, reason)
+    let found =
+      list.find(transport_reasons, fn(known) {
+        transport_reason_name(known) == reason
+      })
     case atom.to_string(tag), atom.to_string(evidence), found {
       "failure", "not_sent", Ok(reason) ->
         decode.success(Failed(NotSent, reason))
@@ -182,20 +186,6 @@ fn outcome_field() -> fields.Fields(Outcome) {
     }
   }
   fields.field("outcome", encode_outcome, decode.one_of(status, [failure]))
-}
-
-fn find_reason(
-  reasons: List(TransportReason),
-  name: String,
-) -> Result(TransportReason, Nil) {
-  case reasons {
-    [] -> Error(Nil)
-    [first, ..rest] ->
-      case transport_reason_name(first) == name {
-        True -> Ok(first)
-        False -> find_reason(rest, name)
-      }
-  }
 }
 
 fn encode_outcome(outcome: Outcome) -> Dynamic {

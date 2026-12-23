@@ -62,8 +62,6 @@ pub type Settings {
     /// Further redirect URIs a login may choose, matched exactly.
     allowed_redirect_uris: List(String),
     authentication: Authentication,
-    /// `service_client` was given a public client.
-    service_without_credentials: Bool,
     /// Extra login scopes, without `openid`.
     scopes: List(String),
     signing_algorithms: List(String),
@@ -112,7 +110,7 @@ pub fn confidential(settings: Settings) -> Bool {
   }
 }
 
-/// The secret or private JWK text for the backend, or nothing.
+/// The secret or private JWK text, or nothing.
 pub fn credential(settings: Settings) -> Option(String) {
   case settings.authentication {
     NoClientAuthentication -> option.None

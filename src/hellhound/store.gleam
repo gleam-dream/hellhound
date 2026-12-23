@@ -38,7 +38,6 @@
 ////
 //// `hellhound/testing.check_store` checks observable contract outcomes. Adapters
 //// also need queue/lock-wait and uncertain-commit tests for their own runtime.
-//// There is no legacy adapter fallback with a weaker expiry guarantee.
 
 import gleam/option.{type Option}
 import gleam/time/timestamp.{type Timestamp}

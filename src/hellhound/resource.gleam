@@ -344,7 +344,10 @@ pub fn with_algorithms(
   validator: Validator(id),
   algorithms: List(SigningAlgorithm),
 ) -> Validator(id) {
-  Validator(..validator, algorithms: list.map(algorithms, algorithm_name))
+  Validator(
+    ..validator,
+    algorithms: list.map(algorithms, config.algorithm_name),
+  )
 }
 
 /// Scopes every accepted token must carry (`scope` or `scp`, each either
@@ -666,20 +669,5 @@ fn hellhound_failure(failure: protocol.Failure) -> ProviderFailure {
   case failure {
     protocol.NotReady -> hellhound.ProviderNotReady
     _ -> hellhound.UnclassifiedBackendFailure
-  }
-}
-
-fn algorithm_name(algorithm: SigningAlgorithm) -> String {
-  case algorithm {
-    config.Rs256 -> "RS256"
-    config.Rs384 -> "RS384"
-    config.Rs512 -> "RS512"
-    config.Ps256 -> "PS256"
-    config.Ps384 -> "PS384"
-    config.Ps512 -> "PS512"
-    config.Es256 -> "ES256"
-    config.Es384 -> "ES384"
-    config.Es512 -> "ES512"
-    config.EdDsa -> "EdDSA"
   }
 }

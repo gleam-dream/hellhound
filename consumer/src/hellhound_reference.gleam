@@ -15,7 +15,7 @@
 //// | `HELLHOUND_ALLOW_LOOPBACK` | `1` to allow loopback providers (tests only) |
 //// | `HELLHOUND_TLS_CERT`, `HELLHOUND_TLS_KEY` | Serve HTTPS with these files |
 //// | `HELLHOUND_LOGIN_LIFETIME` | Pending-login lifetime in seconds (default 600) |
-//// | `HELLHOUND_ASSUME_UNADVERTISED_S256` | `1` to accept a provider that omits PKCE metadata (confidential clients) |
+//// | `HELLHOUND_ASSUME_UNADVERTISED_S256` | `1` to accept a provider that omits PKCE metadata, such as the OpenID conformance suite's (confidential clients) |
 //// | `PORT` | Listening port (default 18080) |
 
 import envoy
@@ -72,9 +72,6 @@ pub fn main() -> Nil {
     }
     Error(Nil) -> configuration
   }
-  // HELLHOUND_ASSUME_UNADVERTISED_S256=1 accepts a provider whose metadata
-  // omits code_challenge_methods_supported, such as the
-  // OpenID conformance suite's test OP.
   let configuration = case env("HELLHOUND_ASSUME_UNADVERTISED_S256", "") {
     "1" ->
       config.with_pkce_advertisement(

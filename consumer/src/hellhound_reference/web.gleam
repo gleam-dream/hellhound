@@ -3,7 +3,6 @@
 import gleam/bit_array
 import gleam/crypto
 import gleam/dynamic/decode
-import gleam/erlang/atom
 import gleam/http
 import gleam/http/request as http_request
 import gleam/http/response
@@ -11,6 +10,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
+import gleam/time/timestamp
 import hellhound
 import hellhound_reference/protect
 import wisp.{type Request, type Response}
@@ -220,11 +220,10 @@ fn session(
 }
 
 fn now_seconds() -> Int {
-  system_time(atom.create("second"))
+  let #(seconds, _) =
+    timestamp.system_time() |> timestamp.to_unix_seconds_and_nanoseconds
+  seconds
 }
-
-@external(erlang, "erlang", "system_time")
-fn system_time(unit: atom.Atom) -> Int
 
 /// A caller-owned claim type decoded from verified ID-token claims.
 pub type Profile {

@@ -6,7 +6,6 @@
 //// authentication uses exactly the configured method.
 
 import gleam/bit_array
-import gleam/crypto
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/int
@@ -23,6 +22,7 @@ import hellhound/internal/protocol.{
   type TokenResponse,
 }
 import hellhound/internal/redacted.{type Redacted}
+import hellhound/internal/secure
 import hellhound/internal/settings.{type Settings}
 import hellhound/internal/transport
 
@@ -99,7 +99,7 @@ pub fn authorization_url(
       #("scope", string.join(params.scopes, " ")),
       #("state", params.state),
       #("nonce", params.nonce),
-      #("code_challenge", s256(params.verifier)),
+      #("code_challenge", secure.s256(params.verifier)),
       #("code_challenge_method", "S256"),
     ]
     |> list.append(case params.response_mode {
@@ -121,7 +121,7 @@ pub fn logout_url(
   // startup too; metadata may change on reload.
   let endpoint =
     metadata.end_session_endpoint
-    |> option.map(fn(endpoint) { #(endpoint, secure_endpoint(endpoint)) })
+    |> option.map(fn(endpoint) { #(endpoint, secure.https_uri(endpoint)) })
   case endpoint {
     None -> Error(protocol.Policy("endpoint_missing"))
     Some(#(_, False)) -> Error(protocol.Policy("endpoint_insecure"))
@@ -140,25 +140,12 @@ pub fn logout_url(
   }
 }
 
-fn secure_endpoint(endpoint: String) -> Bool {
-  case uri.parse(endpoint) {
-    Ok(uri.Uri(scheme: Some("https"), host: Some(host), fragment: None, ..)) ->
-      host != ""
-    _ -> False
-  }
-}
-
 fn with_query(endpoint: String, query: List(#(String, String))) -> String {
   let separator = case string.contains(endpoint, "?") {
     True -> "&"
     False -> "?"
   }
   endpoint <> separator <> uri.query_to_string(query)
-}
-
-fn s256(verifier: String) -> String {
-  crypto.hash(crypto.Sha256, <<verifier:utf8>>)
-  |> bit_array.base64_url_encode(False)
 }
 
 // ---------------------------------------------------------------------------
@@ -292,7 +279,7 @@ fn client_authentication(
         client.issuer,
         client.assertion_algorithms,
         metadata.auth_signing_algorithms,
-        random_token(),
+        secure.random_token(24),
         timestamp.from_unix_seconds(client.clock()),
       ))
       #(
@@ -339,7 +326,6 @@ fn token_response(
     expires_in: raw.expires_in,
     refresh_token: raw.refresh_token,
     id_token:,
-    id_token_malformed: False,
     scopes: raw.scopes,
   ))
 }
@@ -419,19 +405,12 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
         _ -> decode.failure("Bearer", "token_type")
       }
     })
-  let scope =
-    decode.one_of(
-      decode.map(decode.string, fn(s) {
-        string.split(s, " ") |> list.filter(fn(x) { x != "" })
-      }),
-      [decode.list(decode.string)],
-    )
   use access_token <- decode.optional_field("access_token", None, opt_string)
   use token_type <- decode.optional_field("token_type", "Bearer", bearer)
   use expires_in <- decode.optional_field("expires_in", None, expires)
   use refresh_token <- decode.optional_field("refresh_token", None, opt_string)
   use id_token <- decode.optional_field("id_token", None, opt_string)
-  use scopes <- decode.optional_field("scope", [], scope)
+  use scopes <- decode.optional_field("scope", [], scopes_decoder())
   decode.success(RawToken(
     access_token:,
     token_type:,
@@ -517,13 +496,6 @@ fn introspection_decoder(body: Dynamic) -> decode.Decoder(Introspected) {
     True -> {
       let opt_string = decode.optional(decode.string)
       let opt_int = decode.optional(decode.int)
-      let scope =
-        decode.one_of(
-          decode.map(decode.string, fn(s) {
-            string.split(s, " ") |> list.filter(fn(x) { x != "" })
-          }),
-          [decode.list(decode.string)],
-        )
       let audiences =
         decode.one_of(decode.map(decode.string, list.wrap), [
           decode.list(decode.string),
@@ -531,7 +503,7 @@ fn introspection_decoder(body: Dynamic) -> decode.Decoder(Introspected) {
       use client_id <- decode.optional_field("client_id", None, opt_string)
       use subject <- decode.optional_field("sub", None, opt_string)
       use username <- decode.optional_field("username", None, opt_string)
-      use scopes <- decode.optional_field("scope", [], scope)
+      use scopes <- decode.optional_field("scope", [], scopes_decoder())
       use audiences <- decode.optional_field("aud", [], audiences)
       use expires_at <- decode.optional_field("exp", None, opt_int)
       use issued_at <- decode.optional_field("iat", None, opt_int)
@@ -613,6 +585,12 @@ pub fn verify_access_token(
   }
 }
 
-fn random_token() -> String {
-  crypto.strong_random_bytes(24) |> bit_array.base64_url_encode(False)
+/// `scope` as a space-separated string or a list.
+fn scopes_decoder() -> decode.Decoder(List(String)) {
+  decode.one_of(
+    decode.map(decode.string, fn(s) {
+      string.split(s, " ") |> list.filter(fn(x) { x != "" })
+    }),
+    [decode.list(decode.string)],
+  )
 }

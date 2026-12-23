@@ -1,9 +1,8 @@
 //// Deletes expired session records every minute, so abandoned sessions
 //// leave the store with their tokens. Each sweep is one bounded
-//// `delete_expired` call per store; a failure waits for the next tick.
+//// `delete_expired` call; a failure waits for the next tick.
 
 import gleam/erlang/process.{type Subject}
-import gleam/list
 import gleam/otp/actor
 import gleam/time/timestamp
 import hellhound/internal/port.{type Port}
@@ -12,21 +11,20 @@ pub const interval_ms = 60_000
 
 pub opaque type Message {
   Tick
-  SweepNow(reply: Subject(Nil))
 }
 
 type State {
-  State(self: Subject(Message), ports: List(Port), clock: fn() -> Int)
+  State(self: Subject(Message), port: Port, clock: fn() -> Int)
 }
 
 pub fn start(
   name: process.Name(Message),
-  ports: List(Port),
+  port: Port,
   clock: fn() -> Int,
 ) -> actor.StartResult(Subject(Message)) {
   actor.new_with_initialiser(1000, fn(self) {
     process.send_after(self, interval_ms, Tick)
-    actor.initialised(State(self:, ports:, clock:))
+    actor.initialised(State(self:, port:, clock:))
     |> actor.returning(self)
     |> Ok
   })
@@ -42,24 +40,11 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       process.send_after(state.self, interval_ms, Tick)
       actor.continue(state)
     }
-    SweepNow(reply) -> {
-      sweep(state)
-      process.send(reply, Nil)
-      actor.continue(state)
-    }
   }
 }
 
 fn sweep(state: State) -> Nil {
   let now = timestamp.from_unix_seconds(state.clock())
-  list.each(state.ports, fn(port) {
-    let _ = port.delete_expired(port, now)
-    Nil
-  })
-}
-
-/// Sweep now and wait for it (tests).
-pub fn sweep_now(subject: Subject(Message), timeout_ms: Int) -> Nil {
-  let _ = process.call(subject, timeout_ms, SweepNow)
+  let _ = port.delete_expired(state.port, now)
   Nil
 }

@@ -34,7 +34,7 @@ pub fn keys(current: Redacted(BitArray), previous: List(Redacted(BitArray))) {
   Keys(key(current), list.map(previous, key))
 }
 
-/// A key ring with one random key, for the in-memory stores.
+/// A key ring with one random key, for the in-memory store.
 pub fn ephemeral() -> Keys {
   keys(redacted.new(crypto.strong_random_bytes(32)), [])
 }

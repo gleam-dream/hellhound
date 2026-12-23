@@ -3,9 +3,10 @@
 //// are limited to 64 KiB and bodies to 1 MiB; anything else is answered 400.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
-import gleam/erlang/atom.{type Atom}
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/http
 import gleam/http/request.{type Request}
@@ -15,6 +16,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/result
 import gleam/string
+import hellhound/internal/secure
 import hellhound/internal/test_pki.{type Pki}
 
 pub type Server {
@@ -29,14 +31,6 @@ pub type ListenError {
   /// The fixed port is taken.
   AddressInUse
   ListenFailed
-}
-
-/// Listen on a free port of 127.0.0.1.
-pub fn start(
-  pki: Pki,
-  handle: fn(Request(String)) -> Response(String),
-) -> Result(Server, Nil) {
-  start_on(pki, 0, handle) |> result.replace_error(Nil)
 }
 
 /// Listen on `port` of 127.0.0.1 only; 0 lets the OS pick a free port.
@@ -55,7 +49,7 @@ pub fn start_on(
     to_dynamic(#(a("key"), pki.key)),
     to_dynamic(#(a("versions"), [a("tlsv1.3"), a("tlsv1.2")])),
   ]
-  use _ <- result.try(ensure_ssl() |> result.replace_error(ListenFailed))
+  use <- bool.guard(!secure.ensure_applications(), Error(ListenFailed))
   let listening = ssl_listen(port, options)
   use listen <- result.try(case ok(listening) {
     Ok(listen) -> Ok(listen)
@@ -84,22 +78,6 @@ pub fn stop(server: Server) -> Nil {
   process.kill(server.acceptor)
   let _ = ssl_close(server.listen)
   Nil
-}
-
-fn ensure_ssl() -> Result(Nil, Nil) {
-  case
-    decode.run(
-      ensure_all_started([atom.create("ssl")]),
-      decode.at([0], atom.decoder()),
-    )
-  {
-    Ok(tag) ->
-      case atom.to_string(tag) {
-        "ok" -> Ok(Nil)
-        _ -> Error(Nil)
-      }
-    Error(_) -> Error(Nil)
-  }
 }
 
 fn accept_loop(
@@ -321,9 +299,6 @@ fn ssl_send(socket: Dynamic, data: BitArray) -> Dynamic
 
 @external(erlang, "ssl", "close")
 fn ssl_close(socket: Dynamic) -> Dynamic
-
-@external(erlang, "application", "ensure_all_started")
-fn ensure_all_started(applications: List(Atom)) -> Dynamic
 
 @external(erlang, "gleam_stdlib", "identity")
 fn to_dynamic(value: a) -> Dynamic
