@@ -264,6 +264,12 @@ pub fn durable_stores_need_a_sealing_key_test() {
     string.inspect(config.with_sealing_key(base(), secret)),
     "SENTINEL",
   )
+  assert !string.contains(
+    string.inspect(
+      config.with_sealing_keys(base(), current: key, previous: [secret]),
+    ),
+    "SENTINEL",
+  )
 }
 
 pub fn invalid_configuration_is_a_start_error_test() {

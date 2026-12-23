@@ -61,6 +61,7 @@ import gleam/string
 import gleam/time/duration.{type Duration}
 import gleam/uri
 import hellhound/internal/redacted
+import hellhound/internal/sealed
 import hellhound/internal/secure
 import hellhound/internal/settings.{type Settings, Settings}
 import hellhound/internal/signing_key
@@ -293,8 +294,7 @@ fn base(
     refresh_margin_seconds: 30,
     refresh_wait_ms: 5000,
     custody_store: None,
-    sealing_key: None,
-    previous_sealing_keys: [],
+    sealing_keys: None,
     clock: secure.now_seconds,
     monotonic_clock: secure.monotonic_ms,
   )
@@ -483,26 +483,39 @@ pub fn with_custody_store(config: Config, store: Store) -> Config {
 }
 
 /// The key that seals records in durable stores and pending logins in login
-/// cookies. New values are sealed with it; values sealed with a key passed
-/// to `with_previous_sealing_keys` are still read, so a key can be rotated
-/// without signing users out.
+/// cookies. To rotate it without signing users out, use `with_sealing_keys`.
 ///
-/// Without it each client seals with a random key held in memory: a login
+/// Without a key each client seals with a random one held in memory: a login
 /// callback must then reach the same node, before a restart. Give every node
 /// that serves callbacks the same key.
 pub fn with_sealing_key(config: Config, key: SealingKey) -> Config {
-  Settings(..config, sealing_key: Some(redacted.new(key.reveal())))
+  with_sealing_keys(config, current: key, previous: [])
 }
 
-/// Retired sealing keys that may still have sealed stored records.
-pub fn with_previous_sealing_keys(
+/// `with_sealing_key` during a rotation. New values are sealed with `current`;
+/// values sealed with a `previous` key are only read.
+///
+/// A node must be able to read what the others already seal. When nodes
+/// restart one at a time, rotate in three deployments:
+///
+/// 1. `current: old, previous: [new]`: every node learns to read the new key.
+/// 2. `current: new, previous: [old]`: every node starts sealing with it.
+/// 3. `with_sealing_key(new)`, after the longer of the session's idle period
+///    and the login lifetime has passed since the last node finished step 2.
+///
+/// If records or login cookies stop opening, give every node the missing key
+/// again as a `previous` key. Go back one step at a time: from step 2, a
+/// return to the old key alone makes newly sealed sessions unreadable.
+///
+/// Each call of this function or `with_sealing_key` replaces all the keys.
+pub fn with_sealing_keys(
   config: Config,
-  keys: List(SealingKey),
+  current current: SealingKey,
+  previous previous: List(SealingKey),
 ) -> Config {
-  Settings(
-    ..config,
-    previous_sealing_keys: list.map(keys, fn(key) { redacted.new(key.reveal()) }),
-  )
+  let secret = fn(key: SealingKey) { redacted.new(key.reveal()) }
+  let keys = sealed.keys(secret(current), list.map(previous, secret))
+  Settings(..config, sealing_keys: Some(keys))
 }
 
 // ---------------------------------------------------------------------------
@@ -634,7 +647,7 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
       ClientSecretTooShort,
     ),
     check(
-      config.sealing_key != None || config.custody_store == None,
+      config.sealing_keys != None || config.custody_store == None,
       SealingKeyRequired,
     ),
     check(!relying_party || login_cookie_fits(config), LoginCookieTooLarge),

@@ -7,6 +7,7 @@ import gleam/bit_array
 import gleam/list
 import gleam/option.{type Option}
 import hellhound/internal/redacted.{type Redacted}
+import hellhound/internal/sealed
 import hellhound/store.{type Store}
 
 /// What the client is configured to do.
@@ -83,8 +84,7 @@ pub type Settings {
     refresh_margin_seconds: Int,
     refresh_wait_ms: Int,
     custody_store: Option(Store),
-    sealing_key: Option(Redacted(BitArray)),
-    previous_sealing_keys: List(Redacted(BitArray)),
+    sealing_keys: Option(sealed.Keys),
     /// Unix time in seconds. A test seam: production uses the system clock.
     clock: fn() -> Int,
     /// Monotonic milliseconds for the unknown-key refetch cooldown. A test
