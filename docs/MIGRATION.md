@@ -1,3 +1,31 @@
+# Migrating from Hellhound 0.5 to 0.6
+
+| Change                                                                | Who must act                                               |
+| --------------------------------------------------------------------- | ---------------------------------------------------------- |
+| [One setting for the sealing keys](#one-setting-for-the-sealing-keys) | Applications that call `config.with_previous_sealing_keys` |
+
+## One setting for the sealing keys
+
+**What changed.** `config.with_sealing_keys(current:, previous:)` replaces `config.with_previous_sealing_keys`. `config.with_sealing_key` is unchanged.
+
+**Why.** A configuration with previous keys and no current key was accepted and its keys were ignored. The client then sealed login cookies with a random key in memory, so a callback that reached another node, or came after a restart, failed.
+
+**What to do.** Give both kinds of key in one call:
+
+```gleam
+// 0.5
+config
+|> config.with_sealing_key(new_key)
+|> config.with_previous_sealing_keys([old_key])
+// 0.6
+config
+|> config.with_sealing_keys(current: new_key, previous: [old_key])
+```
+
+If your configuration called `with_previous_sealing_keys` alone, those keys had no effect. Choose the current key and pass it as `current`.
+
+Stored sessions and login cookies keep their format, so nodes on 0.5 and 0.6 that hold the same keys can run together.
+
 # Migrating from Hellhound 0.4 to 0.5
 
 Hellhound 0.5.0 breaks the resource-server API. Change the dependency to `hellhound >= 0.5.0 and < 0.6.0` in `gleam.toml`. Applications that do not use `hellhound/resource` change nothing else.

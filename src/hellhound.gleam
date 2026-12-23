@@ -149,10 +149,7 @@ pub fn new(config: Config) -> Result(Client, StartError) {
       },
       pool: transport.new_pool(),
     )
-  let keys = case config.sealing_key {
-    Some(key) -> sealed.keys(key, config.previous_sealing_keys)
-    None -> sealed.ephemeral()
-  }
+  let keys = option.lazy_unwrap(config.sealing_keys, sealed.ephemeral)
   let timeout = config.store_timeout_ms
   let custody_port = case config.custody_store, names.memory_custody {
     Some(store), _ -> port.Port(store:, timeout_ms: timeout)
