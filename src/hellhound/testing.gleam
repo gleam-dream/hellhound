@@ -587,7 +587,7 @@ pub type TrustAnchorError {
   AnchorWriteFailed(path: String)
   /// The directory's lock (`path`, the `hellhound-root.lock` directory) was
   /// held for the whole wait of about five seconds. Starts hold it only while
-  /// they create, load or replace the anchor, so this means either a start
+  /// they read or write the two files, so this means either a start
   /// killed while holding it left it behind, or a live start is still working
   /// (retry). Remove it only after confirming no start is running against the
   /// directory; it may hold staged anchor files, readable only by you.
