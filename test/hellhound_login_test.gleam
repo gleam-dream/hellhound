@@ -3,13 +3,16 @@
 //// recovery and the login bound. Every provider request crosses Hellhound's real TLS transport.
 
 import gleam/dict
+import gleam/dynamic
 import gleam/dynamic/decode
 import gleam/http
 import gleam/http/request.{type Request}
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import gleam/uri
 import hellhound
 import hellhound/config
@@ -387,6 +390,36 @@ pub fn max_age_requires_recent_authentication_test() {
 }
 
 /// An `auth_time` in the future is not a recent authentication.
+/// A provider may send its times with a fraction (RFC 7519 §2).
+pub fn fractional_token_times_complete_a_login_test() {
+  let provider = support.provider_start(support.Standard)
+  let now = support.now_seconds()
+  let half_past = fn(second) { dynamic.float(int.to_float(second) +. 0.5) }
+  support.set_json_claims(
+    provider,
+    dict.from_list([
+      #("iat", half_past(now - 1)),
+      #("exp", half_past(now + 300)),
+      #("auth_time", half_past(now - 10)),
+    ]),
+  )
+  let client = start(settings(provider))
+  let assert Ok(redirect) =
+    hellhound.begin_login(
+      client,
+      hellhound.LoginOptions(
+        ..hellhound.default_login(),
+        max_age: Some(duration.minutes(5)),
+      ),
+    )
+  let assert Ok(session) =
+    hellhound.complete_login(client, authorize(provider, redirect, "a-code"))
+  assert hellhound.authentication_time(hellhound.session_identity(session))
+    == Some(timestamp.from_unix_seconds(now - 10))
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
 pub fn future_authentication_time_fails_max_age_test() {
   let provider = support.provider_start(support.Standard)
   support.set_int_claims(

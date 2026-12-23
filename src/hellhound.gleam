@@ -1521,7 +1521,7 @@ fn accept_identity(
   use _ <- result.try(case material.max_age {
     None -> Ok(Nil)
     Some(max_age) ->
-      case protocol.int_claim(claims, "auth_time") {
+      case protocol.time_claim(claims, "auth_time") {
         Some(auth_time) -> {
           let age = client.settings.clock() - auth_time
           // A future authentication time is not a recent authentication,
@@ -1624,7 +1624,7 @@ pub fn preferred_username(identity: VerifiedIdentity) -> Option(String) {
 /// `auth_time` of the login, when the provider included it. Read from the
 /// login claims: a refresh never changes it.
 pub fn authentication_time(identity: VerifiedIdentity) -> Option(Timestamp) {
-  protocol.int_claim(redacted.reveal(identity.login), "auth_time")
+  protocol.time_claim(redacted.reveal(identity.login), "auth_time")
   |> option.map(timestamp.from_unix_seconds)
 }
 
@@ -1692,7 +1692,7 @@ fn identity_of(entry: custody.Entry) -> Result(VerifiedIdentity, SessionError) {
 /// claim; a record without it reads as issued at the epoch, which is past
 /// every bound.
 fn claims_issued_at(identity: VerifiedIdentity) -> Int {
-  protocol.int_claim(redacted.reveal(identity.claims), "iat")
+  protocol.time_claim(redacted.reveal(identity.claims), "iat")
   |> option.unwrap(0)
 }
 
@@ -1771,7 +1771,7 @@ fn install(
       identity: sealed_identity,
       evidence: custody.Evidence(
         nonce: material.nonce,
-        auth_time: protocol.int_claim(
+        auth_time: protocol.time_claim(
           redacted.reveal(identity.claims),
           "auth_time",
         ),
@@ -2875,7 +2875,7 @@ fn refreshed_update(
       })
       use _ <- result.try(
         case
-          protocol.int_claim(claims, "auth_time"),
+          protocol.time_claim(claims, "auth_time"),
           dispatch.evidence.auth_time
         {
           Some(new), Some(old) if new != old ->

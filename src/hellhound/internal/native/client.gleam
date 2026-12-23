@@ -495,7 +495,7 @@ fn introspection_decoder(body: Dynamic) -> decode.Decoder(Introspected) {
     False -> decode.success(protocol.Inactive)
     True -> {
       let opt_string = decode.optional(decode.string)
-      let opt_int = decode.optional(decode.int)
+      let time = decode.optional(protocol.numeric_date())
       let audiences =
         decode.one_of(decode.map(decode.string, list.wrap), [
           decode.list(decode.string),
@@ -505,9 +505,9 @@ fn introspection_decoder(body: Dynamic) -> decode.Decoder(Introspected) {
       use username <- decode.optional_field("username", None, opt_string)
       use scopes <- decode.optional_field("scope", [], scopes_decoder())
       use audiences <- decode.optional_field("aud", [], audiences)
-      use expires_at <- decode.optional_field("exp", None, opt_int)
-      use issued_at <- decode.optional_field("iat", None, opt_int)
-      use not_before <- decode.optional_field("nbf", None, opt_int)
+      use expires_at <- decode.optional_field("exp", None, time)
+      use issued_at <- decode.optional_field("iat", None, time)
+      use not_before <- decode.optional_field("nbf", None, time)
       use token_type <- decode.optional_field("token_type", None, opt_string)
       use issuer <- decode.optional_field("iss", None, opt_string)
       decode.success(protocol.Active(
