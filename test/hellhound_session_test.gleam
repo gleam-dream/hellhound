@@ -289,6 +289,43 @@ fn durable_settings(
   #(settings, control)
 }
 
+/// A sealing key is rotated by restarting with a new current key and the old
+/// one still readable: sessions sealed before the rotation go on, and what is
+/// sealed after it needs the new key.
+pub fn a_rotated_sealing_key_keeps_sessions_test() {
+  let provider = support.provider_start(support.Standard)
+  let #(custody, _) = faults.memory()
+  let old = faults.sealing_key()
+  let new = faults.sealing_key()
+  let started = fn(with_keys: fn(config.Config) -> config.Config) {
+    settings(provider)
+    |> config.with_custody_store(custody)
+    |> with_keys
+    |> start
+  }
+  let before = started(config.with_sealing_key(_, old))
+  let session = logged_in(provider, before)
+  let reference = hellhound.session_reference(session)
+  hellhound.stop(before)
+
+  let without = started(config.with_sealing_key(_, new))
+  assert hellhound.restore_session(without, reference)
+    == Error(hellhound.SessionRecordUnreadable)
+  hellhound.stop(without)
+
+  let rotated =
+    started(config.with_sealing_keys(_, current: new, previous: [old]))
+  let assert Ok(session) = hellhound.restore_session(rotated, reference)
+  let assert Ok(_) = hellhound.refresh(rotated, session)
+  hellhound.stop(rotated)
+
+  // The refresh sealed the record again, under the current key.
+  let after = started(config.with_sealing_key(_, new))
+  let assert Ok(_) = hellhound.restore_session(after, reference)
+  hellhound.stop(after)
+  support.provider_stop(provider)
+}
+
 pub fn lost_publication_acknowledgement_recovers_without_provider_test() {
   let provider = support.provider_start(support.Standard)
   let #(client, control) = durable_client(provider)
