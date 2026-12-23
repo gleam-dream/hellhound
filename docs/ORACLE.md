@@ -138,12 +138,20 @@ The conformance run log, the removed backend's receipts, the browser journey
 receipts and the raw logs of the HTTP Gun adoption experiment (ADR 0002) are
 retained in repository history at commit `afd4f25`.
 
+The dependency SBOM and the captured reports of the 0.2.0 release are in repository
+history at commit
+[`cbe0c85`](https://github.com/gleam-dream/hellhound/tree/cbe0c85/docs/evidence/releases/0.2.0).
+They describe that release only (ADR 0031). Its SBOM holds one assessment:
+CVE-2026-43966, in Cowlib 2.21.0 and Gun 2.6.0, was judged not to affect Hellhound,
+because HTTP Gun and Gun validate outbound headers and neither calls the affected
+structured-header encoder. Both versions are still locked, but HTTP Gun has moved
+from 0.1.0 to 0.5.0 since, and the assessment was not repeated.
+
 Retain a new result with the exact package, fixture, option and toolchain
-revisions, and keep skipped and human-review modules separate from passes. Never
-overwrite checked-in history. The retained 1 October 2026 conformance summary
-recorded Basic and Form Post at 13 passed and one skipped each, Config at five
-passed and one skipped, refresh at three passed and RP logout at three
-review-needed modules.
+revisions, and keep skipped and human-review modules separate from passes. The
+retained 1 October 2026 conformance summary recorded Basic and Form Post at 13
+passed and one skipped each, Config at five passed and one skipped, refresh at
+three passed and RP logout at three review-needed modules.
 
 ## Limits of the claim
 
