@@ -1,9 +1,26 @@
 %% Test support exposed to Gleam tests.
 -module(hellhound_test_support_ffi).
 
--export([mint/3, rsa_jwk/2, jwk_with/3, mailbox_size/0, client_private_jwk/0, adapter_request/2, server_start/2, server_url/2, server_requests/1, server_stop/1, ca_der/0, worker_kill/1, worker_alive/1, atom_count/0, process_count/0, form_login/3, print/1, node_reset/0, node_next/2, node_log/0, fixture_http/5, clock_new/1, clock_set/2, clock_read/1, provider_start/1, ca_pem/0, keycloak_login/3, authorize/2, visit/1, count_reset/0, count/1, handle/4, pki_file/1, spawn_collect/2]).
+-export([mint/3, rsa_jwk/2, jwk_with/3, mailbox_size/0, client_private_jwk/0, adapter_request/2, server_start/2, server_url/2, server_requests/1, server_stop/1, ca_der/0, worker_kill/1, worker_alive/1, atom_count/0, process_count/0, form_login/3, print/1, node_reset/0, node_next/2, node_log/0, fixture_http/5, clock_new/1, clock_set/2, clock_read/1, provider_start/1, ca_pem/0, keycloak_login/3, authorize/2, visit/1, count_reset/0, count/1, handle/4, pki_file/1, spawn_collect/2, released_publish/6]).
 
 ca_pem() -> pki_file(<<"ca.pem">>).
+
+%% How Hellhound 0.5.2 publishes a refresh, on the stored session JSON. Its
+%% receipt is its own command among the record's last eight publications.
+released_publish(Json, Dispatch, Command, Access, Refreshed, Now) ->
+    Entry = #{<<"publications">> := Published, <<"revision">> := Revision,
+              <<"refresh">> := Refresh} = json:decode(Json),
+    case {lists:any(fun([Id, _]) -> Id =:= Command end, Published), Refresh} of
+        {true, _} -> released_receipt;
+        {false, #{<<"dispatch">> := Dispatch}} ->
+            Next = Revision + 1,
+            {released_wrote, iolist_to_binary(json:encode(Entry#{
+                <<"access_token">> := Access, <<"refresh_token">> := Refreshed,
+                <<"revision">> := Next,
+                <<"refresh">> := #{<<"state">> => <<"idle">>}, <<"last_used_at">> := Now,
+                <<"publications">> := lists:sublist([[Command, Next] | Published], 8)}))};
+        {false, _} -> released_rejected
+    end.
 
 pki_file(Name) ->
     Dir = hellhound_test_server:pki_dir(),

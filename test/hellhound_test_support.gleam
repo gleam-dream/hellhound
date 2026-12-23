@@ -21,6 +21,23 @@ pub type BrowserResult {
   FormPost(String)
 }
 
+/// What Hellhound 0.5.2 answers to a publication, and the record it writes.
+pub type Released {
+  ReleasedReceipt
+  ReleasedWrote(String)
+  ReleasedRejected
+}
+
+@external(erlang, "hellhound_test_support_ffi", "released_publish")
+pub fn released_publish(
+  record: String,
+  dispatch: String,
+  command: String,
+  access_token: String,
+  refresh_token: String,
+  now: Int,
+) -> Released
+
 @external(erlang, "hellhound_test_support_ffi", "ca_pem")
 pub fn ca_pem() -> String
 
@@ -122,6 +139,9 @@ pub type ScriptKey {
 
 pub type Behaviour {
   Delay(Int)
+  /// Run this while the provider holds the request, then answer as the
+  /// second value says. The caller is waiting, so the order is certain.
+  During(fn() -> Nil, Behaviour)
   Status(Int, String)
   /// The status and error, answered after this many milliseconds.
   DelayStatus(Int, Int, String)
