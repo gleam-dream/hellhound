@@ -67,6 +67,7 @@ issue_code(#{table := Table}, Code, Nonce) ->
 %% Script a behaviour for a token request: key is `{code, Code}`,
 %% `{refresh, Token}` or `userinfo`. Behaviours:
 %%   {delay, Ms}            respond normally after Ms
+%%   {during, Fun, Next}    run Fun while holding the request, then do Next
 %%   {status, Status, Json} error response
 %%   {id_token, Mutation}   see mutate/3
 %%   omit_id_token | drop_refresh_token | close | malformed_json
@@ -187,6 +188,10 @@ handle(_Table, _Request) ->
 behave(Table, Key, Nonce) ->
     case ets:take(Table, {script, Key}) of
         [] -> tokens(Table, Nonce, #{});
+        [{_, {during, Action, Next}}] ->
+            Action(),
+            ets:insert(Table, {{script, Key}, Next}),
+            behave(Table, Key, Nonce);
         [{_, {delay, Ms}}] -> {delay, Ms, tokens(Table, Nonce, #{})};
         [{_, {status, Status, Error}}] -> json(Status, #{<<"error">> => Error, <<"error_description">> => <<"SENTINEL-PROVIDER-DESC">>});
         [{_, {delay_status, Ms, Status, Error}}] ->

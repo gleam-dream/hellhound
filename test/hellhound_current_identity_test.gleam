@@ -551,12 +551,15 @@ pub fn a_probe_of_a_logged_out_session_does_not_close_the_circuit_test() {
   let probe = logged_in(provider, client)
   let rest = list.map([1, 2, 3], fn(_) { logged_in(provider, client) })
   claims(provider, [])
-  script_refreshes(provider, support.DelayStatus(600, 400, "invalid_request"))
+  let logout = fn() {
+    let _ = hellhound.logout(client, probe, hellhound.default_logout())
+    Nil
+  }
+  script_refreshes(
+    provider,
+    support.During(logout, support.Status(400, "invalid_request")),
+  )
   support.clock_set(monotonic, 60_000)
-  process.spawn(fn() {
-    process.sleep(200)
-    hellhound.logout(client, probe, hellhound.default_logout())
-  })
   assert hellhound.current_identity(client, probe, bound(client))
     == Error(hellhound.SessionNotFound)
   script_refreshes(provider, support.Delay(600))
