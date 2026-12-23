@@ -139,6 +139,9 @@ pub type ScriptKey {
 
 pub type Behaviour {
   Delay(Int)
+  /// Run this while the provider holds the request, then answer as the
+  /// second value says. The caller is waiting, so the order is certain.
+  During(fn() -> Nil, Behaviour)
   Status(Int, String)
   /// The status and error, answered after this many milliseconds.
   DelayStatus(Int, Int, String)

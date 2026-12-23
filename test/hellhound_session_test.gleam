@@ -530,14 +530,11 @@ pub fn a_refresh_that_outlasts_the_idle_period_succeeds_test() {
   support.script(
     provider,
     support.Refresh(refresh_token_of(provider)),
-    support.Delay(600),
+    support.During(
+      fn() { support.clock_set(clock, base + 61) },
+      support.Delay(0),
+    ),
   )
-  // The idle period ends once the refresh is at the provider, not before.
-  let requests = support.token_requests(provider)
-  process.spawn(fn() {
-    wait_for_requests(provider, requests + 1, 500)
-    support.clock_set(clock, base + 61)
-  })
   let assert Ok(_) = hellhound.refresh(client, session)
   assert support.clock_read(clock) == base + 61
   hellhound.stop(client)
@@ -977,6 +974,38 @@ pub fn publication_recovery_survives_the_dispatcher_test() {
   })
   let assert Ok(recovery) = process.receive(handed_over, 2000)
   let assert Ok(_) = hellhound.recover_refresh(client, recovery)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+/// A logout while the provider refuses a refresh ends the session for the
+/// waiting call too: it does not fall back to the unexpired old token.
+pub fn logout_during_a_refused_refresh_ends_the_session_test() {
+  use refusal <- list.each([
+    support.Status(400, "invalid_request"),
+    support.Status(400, "invalid_grant"),
+    support.Status(503, "temporarily_unavailable"),
+  ])
+  let provider = support.provider_start(support.Standard)
+  let clock = support.clock_new(support.now_seconds())
+  let client = start(settings(provider) |> with_clock(clock))
+  let session = logged_in(provider, client)
+  let assert Ok(access) = hellhound.access_token(client, session)
+  let assert Some(expires_at) = access.expires_at
+  let #(expires_at, _) = timestamp.to_unix_seconds_and_nanoseconds(expires_at)
+  support.clock_set(clock, expires_at - 10)
+  let logout = fn() {
+    let _ = hellhound.logout(client, session, hellhound.default_logout())
+    Nil
+  }
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.During(logout, refusal),
+  )
+  let result = hellhound.access_token(client, session)
+  assert support.token_requests(provider) == 2
+  assert result == Error(hellhound.SessionNotFound)
   hellhound.stop(client)
   support.provider_stop(provider)
 }
