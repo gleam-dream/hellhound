@@ -13,6 +13,7 @@ import hellhound/internal/custody.{
   type Brought, type Custody, type Dispatch, type ForProvider, type Hold,
 }
 import hellhound/internal/quarantine
+import hellhound/internal/secure
 
 /// The longest time each step can take. Every other time here is a sum of
 /// these.
@@ -38,7 +39,8 @@ fn give_up_ms(steps: Steps) -> Int {
 }
 
 /// From the provider call to the end, without a retry. `stop` waits this long
-/// for a refresh under way.
+/// for a refresh under way. A stop that comes later finds less to do: at most
+/// one more save, then giving up.
 pub fn finish_ms(steps: Steps) -> Int {
   steps.call_ms + steps.store_ms + give_up_ms(steps)
 }
@@ -99,7 +101,8 @@ pub type NotRevoked {
   /// The logout asked to leave the tokens valid.
   SkippedAtLogout
   NoRevocationEndpoint
-  /// The provider refuses the request, so it is not repeated.
+  /// The provider refuses the request, or Hellhound may not send it. It would
+  /// be refused again, so it is not repeated.
   RevocationRefused
   /// The provider did not answer, or could not act.
   RevocationFailed
@@ -120,17 +123,45 @@ pub type Job(unused) {
 }
 
 pub type Message =
-  factory.Message(fn() -> Nil, Nil)
+  factory.Message(fn(Stop) -> Nil, Nil)
+
+/// How a refresh learns that the client stops: its supervisor, and nobody
+/// else, asks it to exit. Once asked, it stays asked.
+pub opaque type Stop {
+  Stop(supervisor: Pid, asked: Subject(Nil))
+}
+
+/// Whether the client stops, waiting for it no longer than `pause`.
+fn asked_to_stop(stop: Stop, within pause: Int) -> Bool {
+  let until = secure.monotonic_ms() + pause
+  let heard =
+    process.new_selector()
+    |> process.select_map(stop.asked, fn(_) { True })
+    |> process.select_trapped_exits(fn(exit) { exit.pid == stop.supervisor })
+    |> process.selector_receive(pause)
+  case heard {
+    Ok(True) -> {
+      process.send(stop.asked, Nil)
+      True
+    }
+    // Another linked process has ended.
+    Ok(False) ->
+      asked_to_stop(stop, within: int.max(0, until - secure.monotonic_ms()))
+    Error(Nil) -> False
+  }
+}
 
 pub fn supervised(
   name: Name(Message),
   steps: Steps,
-) -> supervision.ChildSpecification(factory.Supervisor(fn() -> Nil, Nil)) {
-  factory.worker_child(fn(run: fn() -> Nil) {
+) -> supervision.ChildSpecification(factory.Supervisor(fn(Stop) -> Nil, Nil)) {
+  factory.worker_child(fn(run: fn(Stop) -> Nil) {
+    // This function runs in the supervisor.
+    let supervisor = process.self()
     let pid =
       process.spawn(fn() {
         process.trap_exits(True)
-        run()
+        run(Stop(supervisor:, asked: process.new_subject()))
       })
     Ok(actor.Started(pid:, data: Nil))
   })
@@ -146,7 +177,7 @@ pub fn run(
   job: Job(unused),
 ) -> Result(Answer(unused), NoAnswer) {
   let answer = process.new_subject()
-  use pid <- result.try(start(name, fn() { work(job, answer) }))
+  use pid <- result.try(start(name, work(job, answer, _)))
   let monitor = process.monitor(pid)
   let received =
     process.new_selector()
@@ -161,13 +192,15 @@ pub fn run(
 /// name and answers nobody, so a helper asks it and can be given up. The new
 /// process works only when the helper says so, which it does after its message
 /// to the caller: without that message, nothing runs later either.
-fn start(name: Name(Message), work: fn() -> Nil) -> Result(Pid, NoAnswer) {
+fn start(name: Name(Message), work: fn(Stop) -> Nil) -> Result(Pid, NoAnswer) {
   let started = process.new_subject()
   let helper =
     process.spawn_unlinked(fn() {
       let ready = process.new_subject()
       let helper = process.self()
-      let child = fn() { work_when_told(helper, ready, work) }
+      let child = fn(stop) {
+        work_when_told(helper, ready, fn() { work(stop) })
+      }
       // `start_child` panics when the supervisor is gone.
       case
         exception.rescue(fn() {
@@ -227,30 +260,36 @@ fn work_when_told(
   }
 }
 
-fn work(job: Job(unused), answer: Subject(Answer(unused))) -> Nil {
+/// A refresh under way.
+type Running(unused) {
+  Running(job: Job(unused), hold: Hold, stop: Stop)
+}
+
+fn left_ms(running: Running(unused)) -> Int {
+  custody.left_ms(running.job.custody, running.hold)
+}
+
+fn work(job: Job(unused), answer: Subject(Answer(unused)), stop: Stop) -> Nil {
   let hold = custody.hold(job.custody, work_ms(job.steps))
+  let running = Running(job:, hold:, stop:)
   // The last guard, whatever a call does.
-  let assert Ok(_) =
-    kill_after(custody.left_ms(job.custody, hold), process.self())
-  let settle = fn(dispatch: Dispatch, called: Called(unused), stopping: Bool) {
+  let assert Ok(_) = kill_after(left_ms(running), process.self())
+  let settle = fn(dispatch: Dispatch, called: Called(unused)) {
     let reported = report(job, dispatch, called)
     process.send(answer, Reported(outcome: news(called), reported:))
-    // A stop during the call leaves no time for another save.
-    let stopping = stopping || asked_to_stop(within: 0)
-    settle(job, dispatch, called, reported, hold, stopping)
+    settle(running, dispatch, called, reported)
   }
   case custody.reserve(job.custody, job.ticket, job.provider, hold) {
     custody.Reserved(dispatch) -> {
       // Asked only when there is time to deal with the answer.
-      let stopping = asked_to_stop(within: 0)
-      let time = custody.left_ms(job.custody, hold) >= finish_ms(job.steps)
-      case time && !stopping {
-        True -> settle(dispatch, job.call(dispatch), False)
-        False -> settle(dispatch, NotUsed(job.not_sent), stopping)
+      let time = left_ms(running) >= finish_ms(job.steps)
+      case time && !asked_to_stop(stop, within: 0) {
+        True -> settle(dispatch, job.call(dispatch))
+        False -> settle(dispatch, NotUsed(job.not_sent))
       }
     }
     custody.ReservationUnknown(dispatch) ->
-      settle(dispatch, NotUsed(job.not_sent), False)
+      settle(dispatch, NotUsed(job.not_sent))
     custody.NotFree(reason) -> process.send(answer, NotFree(reason))
     custody.ReservationFailed(error) ->
       process.send(answer, ReservationFailed(error))
@@ -283,27 +322,25 @@ fn news(called: Called(unused)) -> custody.Outcome(Claims, unused) {
 /// Report until the outcome is recorded, the session is over, or it is time to
 /// stop. A new refresh token that is not known to be stored is revoked.
 fn settle(
-  job: Job(unused),
+  running: Running(unused),
   dispatch: Dispatch,
   called: Called(unused),
   reported: custody.Reported,
-  hold: Hold,
-  stopping: Bool,
 ) -> Nil {
+  let Running(job:, stop:, ..) = running
   case reported, called {
     custody.Recorded(_), Accepted(..) -> job.ended(Settled)
-    custody.Recorded(_), _ -> drop_tokens(job, called, hold, stopping)
-    custody.SessionOver(gone), _ ->
-      session_over(job, called, gone, hold, stopping)
+    custody.Recorded(_), _ -> drop_tokens(running, called)
+    custody.SessionOver(gone), _ -> session_over(running, called, gone)
     custody.Unconfirmed, _ -> {
       let pause = 1000 + int.random(2000)
       let needed = pause + job.steps.store_ms + give_up_ms(job.steps)
-      case stopping || custody.left_ms(job.custody, hold) < needed {
-        True -> give_up(job, dispatch, called, hold, stopping)
+      case left_ms(running) < needed || asked_to_stop(stop, within: 0) {
+        True -> give_up(running, dispatch, called)
         False -> {
-          let stopping = asked_to_stop(within: pause)
-          let reported = report(job, dispatch, called)
-          settle(job, dispatch, called, reported, hold, stopping)
+          // A stop ends the pause. There is time for one more save.
+          let _ = asked_to_stop(stop, within: pause)
+          settle(running, dispatch, called, report(job, dispatch, called))
         }
       }
     }
@@ -312,55 +349,44 @@ fn settle(
 
 /// The last save may have landed with its reply lost: ask before revoking.
 fn give_up(
-  job: Job(unused),
+  running: Running(unused),
   dispatch: Dispatch,
   called: Called(unused),
-  hold: Hold,
-  stopping: Bool,
 ) -> Nil {
+  let job = running.job
   case called {
     Accepted(brought:, ..) ->
       case custody.abandon(job.custody, dispatch, brought) {
         custody.WasSaved -> job.ended(Settled)
-        custody.SessionEnded(gone) ->
-          session_over(job, called, gone, hold, stopping)
-        custody.NotSaved | custody.SaveUnknown ->
-          drop_tokens(job, called, hold, stopping)
+        custody.SessionEnded(gone) -> session_over(running, called, gone)
+        custody.NotSaved | custody.SaveUnknown -> drop_tokens(running, called)
       }
-    _ -> drop_tokens(job, called, hold, stopping)
+    _ -> drop_tokens(running, called)
   }
 }
 
 /// The application's choice at logout also covers these tokens.
 fn session_over(
-  job: Job(unused),
+  running: Running(unused),
   called: Called(unused),
   gone: custody.Gone,
-  hold: Hold,
-  stopping: Bool,
 ) -> Nil {
   case gone, brought(called) {
     custody.TokensKept, Some(custody.NewRefreshToken(_)) ->
-      job.ended(RefreshTokenLeft(SkippedAtLogout))
-    _, _ -> drop_tokens(job, called, hold, stopping)
+      running.job.ended(RefreshTokenLeft(SkippedAtLogout))
+    _, _ -> drop_tokens(running, called)
   }
 }
 
 /// Revoke the new refresh token that this answer brought. A lone access token
 /// is left to expire: at some providers, revoking it would end every login of
 /// the user.
-fn drop_tokens(
-  job: Job(unused),
-  called: Called(unused),
-  hold: Hold,
-  stopping: Bool,
-) -> Nil {
-  job.ended(case brought(called) {
+fn drop_tokens(running: Running(unused), called: Called(unused)) -> Nil {
+  running.job.ended(case brought(called) {
     None -> Settled
     Some(custody.OnlyAccessToken(lifetime_stated:)) ->
       AccessTokenLeft(lifetime_stated:)
-    Some(custody.NewRefreshToken(token)) ->
-      revoke(job, token, hold, stopping, 1000)
+    Some(custody.NewRefreshToken(token)) -> revoke(running, token, 1000)
   })
 }
 
@@ -373,22 +399,16 @@ fn brought(called: Called(unused)) -> Option(Brought) {
 
 /// Repeat a revocation that failed while the hold lasts, with longer and
 /// longer pauses.
-fn revoke(
-  job: Job(unused),
-  token: ForProvider,
-  hold: Hold,
-  stopping: Bool,
-  pause: Int,
-) -> End {
+fn revoke(running: Running(unused), token: ForProvider, pause: Int) -> End {
+  let Running(job:, stop:, ..) = running
   case job.revoke(token) {
     Ok(Nil) -> RefreshTokenRevoked
     Error(RevocationFailed) -> {
       let wait = pause + int.random(pause)
-      let time =
-        custody.left_ms(job.custody, hold) >= wait + job.steps.revoke_ms
-      case stopping || !time || asked_to_stop(within: wait) {
+      let needed = wait + job.steps.revoke_ms
+      case left_ms(running) < needed || asked_to_stop(stop, within: wait) {
         True -> RefreshTokenLeft(RevocationFailed)
-        False -> revoke(job, token, hold, False, pause * 2)
+        False -> revoke(running, token, pause * 2)
       }
     }
     Error(why) -> RefreshTokenLeft(why)
@@ -399,10 +419,3 @@ fn revoke(
 fn kill_after(ms: Int, pid: process.Pid) -> Result(Timer, Timer)
 
 type Timer
-
-fn asked_to_stop(within pause: Int) -> Bool {
-  process.new_selector()
-  |> process.select_trapped_exits(fn(_) { True })
-  |> process.selector_receive(pause)
-  |> result.unwrap(False)
-}

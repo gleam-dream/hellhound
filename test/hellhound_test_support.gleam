@@ -103,6 +103,8 @@ pub type ProviderVariant {
   RequiresPar
   NoEndSession
   WithRevocation
+  /// Its revocation endpoint is not HTTPS, which Hellhound never uses.
+  WithInsecureRevocation
   WrongIssuer
   NoIssParameter
   Hs256Only

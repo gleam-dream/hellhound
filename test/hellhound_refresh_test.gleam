@@ -94,6 +94,42 @@ pub fn no_function_gives_a_token_that_was_not_saved_test() {
   support.provider_stop(provider)
 }
 
+/// A telemetry handler runs in the process of the refresh. A process that it
+/// links and that ends is no stop: the refresh keeps trying to save.
+pub fn a_process_linked_by_a_handler_is_not_a_stop_test() {
+  let provider = support.provider_start(support.WithRevocation)
+  let #(settings, control) =
+    shared_store(provider, support.clock_new(frozen_now()))
+  let client = start(settings)
+  let session = logged_in(provider, client)
+  let before = refresh_token_of(provider)
+  support.script(
+    provider,
+    support.Refresh(before),
+    support.During(
+      fn() { faults.outage_after(control, 0, faults.ReadsFail) },
+      support.Delay(0),
+    ),
+  )
+  let plan =
+    sinal.subscriptions([
+      sinal.subscription(telemetry.http_request(), fn(_, _) {
+        process.spawn(fn() { Nil })
+        Nil
+      }),
+    ])
+  let assert Ok(_) =
+    sinal.with_subscriptions(plan, fn() {
+      assert hellhound.refresh(client, session)
+        == Error(hellhound.RefreshInProgress)
+    })
+  faults.end_outage(control)
+  let _ = eventually(fn() { hellhound.refresh(client, session) }, 100)
+  assert support.revoked_tokens(provider) == []
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
 fn eventually(ask: fn() -> Result(a, b), tries: Int) -> a {
   case ask() {
     Ok(answer) -> answer
@@ -256,6 +292,12 @@ pub fn tokens_that_were_not_saved_are_reported_test() {
     #(
       support.WithRevocation,
       answers(400),
+      telemetry.RefreshTokenLeftAfterFailure,
+    ),
+    // Hellhound itself refuses to send this request, now and later.
+    #(
+      support.WithInsecureRevocation,
+      fn(_) { Nil },
       telemetry.RefreshTokenLeftAfterFailure,
     ),
   ])

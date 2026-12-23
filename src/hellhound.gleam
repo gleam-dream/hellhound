@@ -2738,6 +2738,13 @@ fn refresh_job(
       |> result.map_error(fn(failure) {
         case failure {
           protocol.Policy("endpoint_missing") -> refresher.NoRevocationEndpoint
+          // Hellhound does not send this request, now or later.
+          protocol.Policy(_)
+          | protocol.Transport(sent: False, class: "invalid_request")
+          | protocol.Transport(sent: False, class: "invalid_destination")
+          | protocol.Transport(sent: False, class: "insecure_scheme")
+          | protocol.Transport(sent: False, class: "destination_rejected") ->
+            refresher.RevocationRefused
           // The provider understood the request and will refuse it again.
           protocol.Endpoint(status:, ..) if status < 500 && status != 429 ->
             refresher.RevocationRefused

@@ -116,12 +116,12 @@ fn refresh_answered(
   answer: fn(custody.Dispatch) -> refresher.Called(Nil),
   during: fn(faults.Control) -> Nil,
 ) -> Run {
-  refresh_revoking(work_ms, call_ms, answer, during, fn(_) { Ok(Nil) })
+  refresh_revoking(lasting(work_ms), call_ms, answer, during, fn(_) { Ok(Nil) })
 }
 
 /// `revoke` answers the n-th revocation request, counted from 1.
 fn refresh_revoking(
-  work_ms: Int,
+  steps: refresher.Steps,
   call_ms: Int,
   answer: fn(custody.Dispatch) -> refresher.Called(Nil),
   during: fn(faults.Control) -> Nil,
@@ -136,7 +136,7 @@ fn refresh_revoking(
   }
   let custody =
     custody.Custody(
-      port: port.Port(store:, timeout_ms: 200),
+      port: port.Port(store:, timeout_ms: steps.store_ms),
       keys: sealed.keys(redacted.new(<<7:256>>), []),
       clock: now,
       absolute: 1000,
@@ -162,7 +162,7 @@ fn refresh_revoking(
   let name = process.new_name("refresher_test")
   let assert Ok(tree) =
     supervisor.new(supervisor.OneForOne)
-    |> supervisor.add(refresher.supervised(name, lasting(work_ms)))
+    |> supervisor.add(refresher.supervised(name, steps))
     |> supervisor.start
   let started = secure.monotonic_ms()
   let heard =
@@ -172,7 +172,7 @@ fn refresh_revoking(
         custody:,
         ticket: ticket(),
         provider: "provider",
-        steps: lasting(work_ms),
+        steps:,
         call: fn(dispatch) {
           during(control)
           process.sleep(call_ms)
@@ -242,6 +242,33 @@ pub fn stopping_revokes_unsaved_tokens_test() {
     |> process.select_specific_monitor(monitor, fn(_) { Nil })
   let _ = process.selector_receive(selector, 3000)
   assert secure.monotonic_ms() - stopping < 3000
+}
+
+/// A store call can take longer than the provider call. A stop still leaves the
+/// time to give the tokens back, also when it comes during a repeated save.
+pub fn a_stop_during_a_slow_save_revokes_test() {
+  let began = process.new_subject()
+  let steps =
+    refresher.Steps(
+      store_ms: 1000,
+      call_ms: 10,
+      revoke_ms: 100,
+      retry_ms: 60_000,
+    )
+  let run =
+    refresh_revoking(
+      steps,
+      0,
+      accepted(Some("rt-2")),
+      faults.outage_after(_, 0, faults.ReadsHang(began)),
+      fn(_) { Ok(Nil) },
+    )
+  let assert Ok(Nil) = process.receive(began, 0)
+  let assert Ok(Nil) = process.receive(began, 5000)
+  process.sleep(400)
+  process.unlink(run.supervisor)
+  process.send_exit(run.supervisor)
+  assert process.receive(run.events, 5000) == Ok(Revoked("rt-2"))
 }
 
 /// The caller hears how the refresh went. Tokens that the store has not
@@ -386,7 +413,7 @@ fn resume(pid: process.Pid) -> process.Pid
 pub fn a_failed_revocation_is_repeated_test() {
   let run =
     refresh_revoking(
-      10_000,
+      lasting(10_000),
       0,
       refused(Some("rt-2")),
       fn(_) { Nil },
@@ -406,9 +433,13 @@ pub fn a_failed_revocation_is_repeated_test() {
 /// A provider that refuses the request will refuse it again.
 pub fn a_refused_revocation_is_not_repeated_test() {
   let run =
-    refresh_revoking(10_000, 0, refused(Some("rt-2")), fn(_) { Nil }, fn(_) {
-      Error(refresher.RevocationRefused)
-    })
+    refresh_revoking(
+      lasting(10_000),
+      0,
+      refused(Some("rt-2")),
+      fn(_) { Nil },
+      fn(_) { Error(refresher.RevocationRefused) },
+    )
   assert process.receive(run.events, 1000) == Ok(Revoked("rt-2"))
   assert process.receive(run.events, 1000)
     == Ok(Ended(refresher.RefreshTokenLeft(refresher.RevocationRefused)))
@@ -417,9 +448,13 @@ pub fn a_refused_revocation_is_not_repeated_test() {
 /// The repeats end in time, and the end says that the token is still valid.
 pub fn a_revocation_is_not_repeated_past_the_hold_test() {
   let run =
-    refresh_revoking(3000, 0, refused(Some("rt-2")), fn(_) { Nil }, fn(_) {
-      Error(refresher.RevocationFailed)
-    })
+    refresh_revoking(
+      lasting(3000),
+      0,
+      refused(Some("rt-2")),
+      fn(_) { Nil },
+      fn(_) { Error(refresher.RevocationFailed) },
+    )
   assert end_of(run) == refresher.RefreshTokenLeft(refresher.RevocationFailed)
   assert secure.monotonic_ms() - run.started <= 3000
 }
@@ -427,9 +462,13 @@ pub fn a_revocation_is_not_repeated_past_the_hold_test() {
 /// A client that stops does not wait for more revocation requests.
 pub fn a_stop_ends_the_repeats_of_a_revocation_test() {
   let run =
-    refresh_revoking(60_000, 0, refused(Some("rt-2")), fn(_) { Nil }, fn(_) {
-      Error(refresher.RevocationFailed)
-    })
+    refresh_revoking(
+      lasting(60_000),
+      0,
+      refused(Some("rt-2")),
+      fn(_) { Nil },
+      fn(_) { Error(refresher.RevocationFailed) },
+    )
   let assert Ok(Revoked(_)) = process.receive(run.events, 1000)
   let stopping = secure.monotonic_ms()
   process.unlink(run.supervisor)
