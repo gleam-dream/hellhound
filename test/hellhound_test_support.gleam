@@ -148,6 +148,7 @@ pub type Behaviour {
   Close
   MalformedJson
   IdToken(String)
+  OmitAccessToken
   OmitIdToken
   DropRefreshToken
   /// Leave `scope` out of the token response (RFC 6749 §5.1 allows it when

@@ -235,6 +235,7 @@ tokens(Table, {Nonce, AuthTime} = Grant, Opts) ->
     },
     Body1 =
         case Behaviour of
+            omit_access_token -> maps:remove(<<"access_token">>, Body0);
             omit_id_token -> maps:remove(<<"id_token">>, Body0);
             drop_refresh_token -> maps:remove(<<"refresh_token">>, Body0);
             omit_scope -> maps:remove(<<"scope">>, Body0);

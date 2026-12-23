@@ -1535,10 +1535,6 @@ fn accept_identity(
         None -> Error(AuthenticationTooOld)
       }
   })
-  use _ <- result.try(case response.access_token {
-    Some(_) -> Ok(Nil)
-    None -> Error(MalformedIdToken)
-  })
   // The verified payload, exactly as signed, is what custody seals.
   use claims_json <- result.try(
     payload_text(id_token.token) |> result.replace_error(MalformedIdToken),
@@ -1753,7 +1749,7 @@ fn install(
   let now = client.settings.clock()
   let tokens =
     custody.Tokens(
-      access_token: option.unwrap(response.access_token, ""),
+      access_token: response.access_token,
       token_type: response.token_type,
       expires_at: option.map(response.expires_in, fn(s) { now + s }),
       refresh_token: response.refresh_token,
@@ -2847,10 +2843,6 @@ fn refreshed_update(
   dispatch: custody.Dispatch,
   response: protocol.TokenResponse,
 ) -> Result(custody.Update, RefreshValidationError) {
-  use access <- result.try(case response.access_token {
-    Some(token) -> Ok(token)
-    None -> Error(RefreshResponseMalformed)
-  })
   let client_id = client.settings.client_id
   use id_token <- result.try(case response.id_token {
     Some(id_token) -> {
@@ -2908,7 +2900,7 @@ fn refreshed_update(
   })
   let now = client.settings.clock()
   Ok(custody.Update(
-    access_token: access,
+    access_token: response.access_token,
     token_type: response.token_type,
     expires_at: option.map(response.expires_in, fn(s) { now + s }),
     refresh_token: case response.refresh_token {
@@ -3172,15 +3164,17 @@ pub fn client_credentials(
   )
   let now = client.settings.clock()
   case native.client_credentials(client.backend, scopes) {
-    Ok(protocol.TokenResponse(access_token: Some(token), ..) as response) ->
+    Ok(response) ->
       Ok(ClientToken(
-        access_token: new_access_token(token, response.token_type),
+        access_token: new_access_token(
+          response.access_token,
+          response.token_type,
+        ),
         expires_at: option.map(response.expires_in, fn(s) {
           timestamp.from_unix_seconds(now + s)
         }),
         scopes: response.scopes,
       ))
-    Ok(_) -> Error(ClientCredentialsOutcomeUnknown)
     Error(failure) ->
       Error(case failure {
         protocol.NotReady

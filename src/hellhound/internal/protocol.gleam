@@ -55,7 +55,7 @@ pub type IdToken {
 
 pub type TokenResponse {
   TokenResponse(
-    access_token: Option(String),
+    access_token: String,
     token_type: String,
     expires_in: Option(Int),
     refresh_token: Option(String),

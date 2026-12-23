@@ -224,6 +224,7 @@ pub fn exchange_outcomes_are_classified_test() {
     #(support.Delay(1500), short, Error(hellhound.ExchangeOutcomeUnknown)),
     #(support.Close, same, Error(hellhound.ExchangeOutcomeUnknown)),
     #(support.MalformedJson, same, Error(hellhound.ExchangeOutcomeUnknown)),
+    #(support.OmitAccessToken, same, Error(hellhound.ExchangeOutcomeUnknown)),
     #(
       support.OmitIdToken,
       same,

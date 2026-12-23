@@ -315,7 +315,7 @@ fn token_response(
         jose.verify_id_token(
           token,
           keys,
-          expectations(client, nonce, raw.access_token),
+          expectations(client, nonce, Some(raw.access_token)),
         )
       })
       |> result.map(fn(claims) { Some(protocol.IdToken(token:, claims:)) })
@@ -369,7 +369,7 @@ fn verify_with_refresh(
 
 type RawToken {
   RawToken(
-    access_token: Option(String),
+    access_token: String,
     token_type: String,
     expires_in: Option(Int),
     refresh_token: Option(String),
@@ -405,7 +405,7 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
         _ -> decode.failure("Bearer", "token_type")
       }
     })
-  use access_token <- decode.optional_field("access_token", None, opt_string)
+  use access_token <- decode.field("access_token", decode.string)
   use token_type <- decode.optional_field("token_type", "Bearer", bearer)
   use expires_in <- decode.optional_field("expires_in", None, expires)
   use refresh_token <- decode.optional_field("refresh_token", None, opt_string)
