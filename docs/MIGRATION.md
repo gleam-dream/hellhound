@@ -84,7 +84,7 @@ If your own code used the timed write for records of its own, keep that query in
 
 ## PostgreSQL adapter 0.2.4
 
-`hellhound_postgres` 0.2.3 requires Hellhound below 0.6.0, so it cannot be resolved with Hellhound 0.6. Release 0.2.4 is the first that accepts it. Move to both together.
+`hellhound_postgres` 0.2.3 requires Hellhound below 0.6.0, so it cannot be resolved with Hellhound 0.6. Release 0.2.4 is the first that accepts it, and it accepts nothing older. Move to both together. The adapter's API, schema and record format are unchanged.
 
 # Migrating from Hellhound 0.4 to 0.5
 

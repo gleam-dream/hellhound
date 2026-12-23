@@ -178,53 +178,9 @@ fn put(
       store.Absent -> write_record(adapter, db, record, None)
       store.AtVersion(version) ->
         write_record(adapter, db, record, Some(version))
-      store.AtVersionBefore(version, deadline) -> {
-        // The row lock must precede the clock sample. A time predicate on an
-        // UPDATE may have been evaluated before the statement waited for a lock.
-        use returned <- result.try(
-          pog.query("SELECT version FROM " <> adapter.schema <> ".records
-            WHERE key = $1 FOR UPDATE")
-          |> pog.parameter(pog.text(record.key))
-          |> pog.returning(decode.field(0, decode.int, decode.success))
-          |> execute(db, DatabaseOutcomeUnknown),
-        )
-        case returned.rows {
-          [current] if current == version -> {
-            use before <- result.try(before_deadline(db, deadline))
-            case before {
-              False -> Ok(store.DeadlineElapsed)
-              True -> write_record(adapter, db, record, Some(version))
-            }
-          }
-          [] | [_] -> Ok(store.VersionConflict)
-          _ -> Error(DatabaseOutcomeUnknown)
-        }
-      }
     }
   })
   |> result.map_error(store_error)
-}
-
-fn before_deadline(
-  db: pog.Connection,
-  deadline: timestamp.Timestamp,
-) -> Result(Bool, Error) {
-  let #(seconds, nanoseconds) =
-    timestamp.to_unix_seconds_and_nanoseconds(deadline)
-  use returned <- result.try(
-    pog.query(
-      "SELECT EXTRACT(EPOCH FROM clock_timestamp()) * 1000000000
-      < ($1::bigint::numeric * 1000000000 + $2::bigint::numeric)",
-    )
-    |> pog.parameter(pog.int(seconds))
-    |> pog.parameter(pog.int(nanoseconds))
-    |> pog.returning(decode.field(0, decode.bool, decode.success))
-    |> execute(db, DatabaseOutcomeUnknown),
-  )
-  case returned.rows {
-    [before] -> Ok(before)
-    _ -> Error(DatabaseOutcomeUnknown)
-  }
 }
 
 fn write_record(
