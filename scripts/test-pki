@@ -27,13 +27,7 @@ leaf() { # name ca san [not_before not_after]
   fi
   rm -f "$1.csr" "$1.ext"
 }
-if [ -f "$DIR/ca.pem" ] && [ "${1:-}" != "--force" ]; then
-  # Existing PKI: add leaves introduced later, keep everything else.
-  cd "$DIR"
-  [ -f ipv6.pem ] || { leaf ipv6 ca "IP:::1,IP:127.0.0.1"; chmod 600 ipv6.key; }
-  chmod 644 localhost.key
-  exit 0
-fi
+[ -f "$DIR/ca.pem" ] && exit 0
 rm -rf "$DIR"; mkdir -p "$DIR"; cd "$DIR"
 ca ca "Hellhound Test CA"
 ca untrusted "Untrusted Test CA"

@@ -50,21 +50,12 @@ def download(project: Path) -> None:
             time.sleep(delay)
 
 
-def prepare(project: str | Path, clean: bool = False) -> None:
+def prepare(project: str | Path) -> None:
     project = Path(project).resolve()
     config = tomllib.loads((project / "gleam.toml").read_text())
     dependencies = config.get("dependencies", {}) | config.get("dev-dependencies", {})
     path_count = sum(isinstance(value, dict) and "path" in value
                      for value in dependencies.values())
-    if clean:
-        # Keep only compiler-produced configuration hashes. Gleam still removes
-        # every source package, packages.toml and compiled artifact.
-        with tempfile.TemporaryDirectory() as temporary:
-            saved = Path(temporary)
-            for path in fingerprints(project):
-                shutil.copy2(path, saved / path.name)
-            subprocess.run(["gleam", "clean"], cwd=project, check=True)
-            restore(project, saved)
     # Gleam 1.18 checks one changed path fingerprint per resolution. Settle all
     # direct paths here, where rate-limit retries cannot rerun tests. Once warm,
     # these commands use the manifest and do not request registry metadata.
@@ -74,11 +65,10 @@ def prepare(project: str | Path, clean: bool = False) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--clean", action="store_true")
     parser.add_argument("projects", nargs="+")
     arguments = parser.parse_args()
     for project in arguments.projects:
-        prepare(project, arguments.clean)
+        prepare(project)
 
 
 if __name__ == "__main__":
