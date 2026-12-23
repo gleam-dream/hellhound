@@ -405,7 +405,14 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
         _ -> decode.failure("Bearer", "token_type")
       }
     })
-  use access_token <- decode.field("access_token", decode.string)
+  let present =
+    decode.then(decode.string, fn(token) {
+      case token {
+        "" -> decode.failure("", "access_token")
+        _ -> decode.success(token)
+      }
+    })
+  use access_token <- decode.field("access_token", present)
   use token_type <- decode.optional_field("token_type", "Bearer", bearer)
   use expires_in <- decode.optional_field("expires_in", None, expires)
   use refresh_token <- decode.optional_field("refresh_token", None, opt_string)

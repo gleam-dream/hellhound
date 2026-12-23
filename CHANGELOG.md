@@ -27,13 +27,22 @@ minor version may break compatibility.
   while the provider is refusing its refresh. It answers `SessionNotFound`, and
   so do `refresh`, `current_identity` and `userinfo`, which answered
   `SessionStoreUnavailable`.
+- `new` names an entry of `config.with_allowed_hosts` that is no host, such as
+  `idp.example?b`, as `InvalidAllowedHost`. Before, `start` failed with
+  `ProcessStartFailed`, which did not say why.
+- `config.with_allowed_hosts` and `exchange.Options.allowed_hosts` accept
+  `host:port`, for one port, and IPv6 addresses, as HTTP Gun does.
 - `testing.with_trust_anchor`: several starts that share a directory on a busy
   machine no longer fail with `AnchorLocked` because another start is still
   creating or checking its keys. The lock now covers only the file reads and
   writes.
-- A login response without an access token is reported as
-  `ExchangeOutcomeUnknown`, like any other unusable response. It was reported as
-  `IdentityRejected(MalformedIdToken)`, although the ID token was fine.
+- A token response without an access token, or with an empty one, is reported like
+  any other unusable response: `ExchangeOutcomeUnknown` for a login, and
+  `RefreshQuarantined` for a refresh. A login without one was reported as
+  `IdentityRejected(MalformedIdToken)`, although the ID token was fine, and an
+  empty one was stored. `[hellhound, login]` telemetry reports these logins as
+  `exchange_failed` instead of `identity_rejected`, so **an alert on either count
+  will move**.
 - **A store outage during a refresh no longer loses the sign-in.** When the
   custody store failed after the provider had returned new tokens, Hellhound
   answered `SessionStoreUnavailable` and dropped them, and the user had to sign

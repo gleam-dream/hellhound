@@ -210,6 +210,7 @@ pub fn uncertain_and_invalid_refresh_outcomes_quarantine_test() {
     #(support.Close, "provider"),
     #(support.MalformedJson, "RefreshResponseMalformed"),
     #(support.OmitAccessToken, "RefreshResponseMalformed"),
+    #(support.TokenField("access_token", ""), "RefreshResponseMalformed"),
     // Tokens Hellhound cannot use as Bearer tokens, or a negative lifetime.
     #(support.TokenField("token_type", "DPoP"), "RefreshResponseMalformed"),
     #(support.TokenIntField("expires_in", -5), "RefreshResponseMalformed"),
