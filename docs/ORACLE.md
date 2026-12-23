@@ -127,8 +127,7 @@ fixture. Stop a fixture with its `down` command. Node provider and Hydra consent
 startup refuse an occupied port or an existing ownership record; after an
 uncatchable fixture death, inspect and remove the stale `build/*.owner` directory by
 hand. The full gate (`scripts/check full`) runs all four provider suites and needs
-Docker Compose and Google Chrome. Ports 8443 and 19443 must be free for the
-conformance-driver and fixture-lifecycle gate checks.
+Docker Compose and Google Chrome.
 
 ## Receipts
 

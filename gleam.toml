@@ -8,7 +8,7 @@ repository = { type = "github", user = "gleam-dream", repo = "hellhound" }
 internal_modules = ["hellhound/internal", "hellhound/internal/*"]
 
 [[documentation.pages]]
-title = "Migrating from 0.3 to 0.4"
+title = "Migration guide"
 path = "migration.html"
 source = "docs/MIGRATION.md"
 
