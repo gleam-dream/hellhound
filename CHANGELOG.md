@@ -20,6 +20,26 @@ minor version may break compatibility.
 - `hellhound.SubjectMismatch` and `hellhound.EncryptedUnsignedIdToken` are
   removed. No login could answer them. See the
   [migration guide](docs/MIGRATION.md#two-login-errors-that-never-occurred).
+- **Hellhound saves the tokens of a refresh itself.** `RefreshUnconfirmed`,
+  `RefreshRecovery`, `recover_refresh`, `RefreshRecoveryForeign` and
+  `RefreshWaitTimedOut` are removed, and `RefreshInProgress` (`RetryLater`) is
+  added. Delete the code that keeps and repeats a recovery. See the
+  [migration guide](docs/MIGRATION.md#hellhound-saves-the-tokens-of-a-refresh).
+- After a crash during a refresh, the session answers `RefreshInProgress`, or an
+  access token that is still valid, for about two minutes. Then the user signs
+  in again. Before, this happened after about 26 seconds, also when the refresh
+  was only slow.
+- Inside a refresh the provider has at most 30 seconds to answer, also if
+  `config.with_request_timeout` allows more. With a slower provider, the user
+  must sign in again.
+- `stop` waits for a refresh under way: up to 56 seconds with the default
+  timeouts, and at most 76. Before, it waited at most 5 seconds.
+- Requires `gleam_otp` 1.2.0 or later.
+
+### Added
+
+- The telemetry event `[hellhound, unsaved_tokens]` reports what became of new
+  tokens that could not be saved.
 
 ### Fixed
 
@@ -27,6 +47,13 @@ minor version may break compatibility.
   while the provider is refusing its refresh. It answers `SessionNotFound`, and
   so do `refresh`, `current_identity` and `userinfo`, which answered
   `SessionStoreUnavailable`.
+- **New tokens of a refresh no longer stay valid without an owner.** When the
+  store does not have them, because it was silent, the session had ended, or
+  the answer was refused, Hellhound revokes the new refresh token. An access
+  token that came alone expires by itself.
+- A request that is killed during a refresh no longer loses the new tokens.
+- `logout` with `SkipRevocation` also covers a refresh that is under way: its new
+  refresh token is not revoked.
 - `new` names an entry of `config.with_allowed_hosts` that is no host, such as
   `idp.example?b`, as `InvalidAllowedHost`. Before, `start` failed with
   `ProcessStartFailed`, which did not say why.
@@ -43,25 +70,10 @@ minor version may break compatibility.
   empty one was stored. `[hellhound, login]` telemetry reports these logins as
   `exchange_failed` instead of `identity_rejected`, so **an alert on either count
   will move**.
-- **A store outage during a refresh no longer loses the sign-in.** When the
-  custody store failed after the provider had returned new tokens, Hellhound
-  answered `SessionStoreUnavailable` and dropped them, and the user had to sign
-  in again. It now answers `RefreshUnconfirmed`, and `recover_refresh` saves the
-  tokens once the store answers. No type or function changed, but **applications
-  must handle `RefreshUnconfirmed` during a store outage**: `access_token` and
-  `userinfo` can return it where they used the old, still valid access token
-  before. `[hellhound, refresh]` telemetry reports these refreshes as
-  `unconfirmed` instead of `unavailable`.
 - Token times with a fraction, which RFC 7519 allows, are accepted and count as
   their whole second. A fractional `iat` failed every login and access-token
   check with `MissingClaim("iat")`, a fractional `auth_time` failed a login with
   `max_age`, and a fractional `exp`, `iat` or `nbf` failed an introspection.
-- `recover_refresh` no longer returns tokens for a session past its absolute or
-  idle lifetime, and no longer revives an idle one. It answers
-  `SessionNotFound`, as every other use of the session does.
-- `recover_refresh` with an old recovery returns the session's current tokens
-  however many refreshes followed. After eight, it answered
-  `RefreshQuarantined` for a session that still worked.
 
 ## 0.5.2
 

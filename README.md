@@ -447,12 +447,22 @@ configuration alone supplies no introspection credentials.
   closes on a timer when the claims pass the bound, without polling while idle.
 - Do not blindly resend a possibly consumed authorization code or refresh token.
   Branch on `login_error_action` or `session_error_action`; keep errors carrying
-  `Recover` evidence for `recover_custody` or `recover_refresh`.
-- Handle `RefreshUnconfirmed` from `access_token`, `refresh`, `current_identity`
-  and `userinfo`. A store outage during a refresh returns it, even while the old
-  access token is still valid. It may hold the only copy of the new tokens: keep
-  it and call `recover_refresh` until the store answers. Dropping it can require
-  a new sign-in.
+  `Recover` evidence for `recover_custody`.
+- Treat `RefreshInProgress` as "try again later". Hellhound keeps the new tokens
+  of a refresh until the store has them. After a crash during a refresh, the
+  session answers it for about two minutes (97 s with the default timeouts, at
+  most 117 s), or an access token that is still valid. Then the user signs in
+  again.
+- If the store stays silent until that time is nearly over, Hellhound revokes
+  the new refresh token. At some providers this also signs the user out on other
+  devices. The telemetry event `unsaved_tokens` reports it.
+- **Give a shutdown enough time.** `hellhound.stop` lets a refresh under way
+  finish: up to 56 s with the default timeouts, and at most 76 s. If your platform
+  kills the program sooner, for example after 30 s, the tokens of that refresh can
+  be lost, and its user signs in again.
+- Inside a refresh the provider has at most 30 s to answer a token request, also
+  if `config.with_request_timeout` allows more. With a slower provider, the user
+  signs in again.
 - Provider traffic uses verified HTTPS and public destinations by default.
   Login checks issuer, audience, nonce and callback matching. Register every
   allowed callback address with the provider.

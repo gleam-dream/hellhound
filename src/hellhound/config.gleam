@@ -396,7 +396,9 @@ pub fn with_allowed_hosts(config: Config, hosts: List(String)) -> Config {
 }
 
 /// Deadline for one provider request, including connection setup. Between
-/// 1 ms and 5 minutes; default 10 s.
+/// 1 ms and 5 minutes; default 10 s. Inside a refresh a token request has at
+/// most 30 s, and a key fetch or a revocation 10 s. If the provider takes
+/// longer, the user must sign in again.
 pub fn with_request_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, request_timeout_ms: duration.to_milliseconds(timeout))
 }
@@ -414,7 +416,8 @@ pub fn with_startup_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, startup_timeout_ms: duration.to_milliseconds(timeout))
 }
 
-/// Bound on one store call. Between 1 ms and 10 minutes; default 5 s.
+/// Bound on one store call. Between 1 ms and 10 minutes; default 5 s, which is
+/// also the most that a store call inside a refresh gets.
 pub fn with_store_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, store_timeout_ms: duration.to_milliseconds(timeout))
 }

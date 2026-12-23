@@ -2,6 +2,8 @@
 
 <a id="adr-0005"></a>
 
+> **Superseded in part by [ADR 0035](0035-one-process-owns-each-refresh.md):** a process of Hellhound saves the tokens or gives them up, so no caller recovers a publication. The lease and its `Orphaned` state are replaced by a hold with a known end.
+
 - **Decision:** refresh permission belongs to custody, not a copyable Session or recovery token. Only a fresh confirmed reservation dispatches. Possible transmission and invalid success quarantine the predecessor; publication recovery repeats already received material without another provider call.
 - **History:** D22/D23 replaced process-local death detection with durable leases and unified access/refresh results in `5a7da27` (2026-10-03). Waiting callers no longer duplicate application polling or dispatch authority. `RefreshReservationRecovery` was removed; quarantine became retained custody state.
 - **Alternatives:** releasing an expired lease might resend a rotated token; treating every transport error as retryable loses possible-send evidence. Making every caller manage a token bag/mutex would not preserve multi-node single-flight or uncertain publication.

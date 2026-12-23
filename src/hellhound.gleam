@@ -260,8 +260,12 @@ pub fn supervised(client: Client) -> supervision.ChildSpecification(Client) {
   })
 }
 
-/// Request shutdown of the client's processes and wait up to five seconds
-/// for supervisor exit. Any process that holds the client may call it, not
+/// Request shutdown of the client's processes and wait for supervisor exit.
+/// A refresh under way finishes its provider call and saves its tokens, or
+/// revokes them. So the wait can be 56 s with the default timeouts, and at
+/// most 76 s; without a refresh it is short. If the platform kills the program
+/// sooner, the tokens of that refresh can be lost, and its user signs in again.
+/// Any process that holds the client may call it, not
 /// only the one that called `start`; the starting process keeps running.
 /// Returning does not prove shutdown if that wait expires.
 /// Cache exit triggers cancellation of its background fetch independently
@@ -2030,6 +2034,8 @@ pub type SessionError {
   /// again. Reauthenticate.
   RefreshQuarantined(QuarantineReason)
   /// A refresh of this session is under way and its result is not stored yet.
+  /// Try again later. After a crash during a refresh this lasts 97 s with the
+  /// default timeouts, and at most 117 s; then the user must sign in again.
   RefreshInProgress
   /// `current_identity` refreshed the session, and the claims are still not
   /// within the bound. No claims are returned.
@@ -2055,7 +2061,8 @@ pub type QuarantineReason {
   ProviderOutcomeUnknown
   /// The provider answered, but the response was not acceptable.
   ResponseRejected(RefreshValidationError)
-  /// The refreshing request's lease ran out before it settled.
+  /// The refresh ended without a recorded outcome, for example because its
+  /// node died.
   RefresherLost
 }
 
@@ -2357,7 +2364,7 @@ pub fn current_issued_at(current: Current) -> Timestamp {
 ///
 /// | Action | Meaning | Errors |
 /// | --- | --- | --- |
-/// | `RetryLater` | Deny this request; keep the session. | not-sent failures, `RefreshRateLimited`, `RefreshNotSent(RenewalPaused)`, store and wait timeouts |
+/// | `RetryLater` | Deny this request; keep the session. | not-sent failures, `RefreshRateLimited`, `RefreshNotSent(RenewalPaused)`, `RefreshInProgress`, store timeouts |
 /// | `Reauthenticate` | Call `logout`, then send the user to sign in. | a quarantined or revoked refresh token, no refresh token, no live session |
 /// | `FixConfiguration` | An operator must act; keep the session. | `ClaimsNotRenewed`, a stored session that did not open, a foreign session |
 ///
