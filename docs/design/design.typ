@@ -430,7 +430,7 @@
       [Operational], [restart, fetch owner loss, barriers, bounds, lease loss, mailbox/atom/memory tests], [local benchmark samples are not deployment capacity],
       [Replacement], [same contracts, corpus, differential, selected conformance profiles], [never shadow single-use code or rotating-refresh effects],
     ))
-    #points([Release acceptance requires no vulnerable/unreviewed dependency, no owned-facade failure, no unexplained differential, no selected conformance regression, no failing attack requirement and no supported-provider interoperability failure. Independent review and release SBOM remain obligations.], [Raw license notices, vendor record declarations, lockfiles, provider image/schema fixtures, receipt JSON/logs and executable probes remain intact. ADRs carry provenance and interpretation rather than rerun diaries. The pins, comparison classification, deliberate differences and reproduction commands are in #lnk("../ORACLE.md")[ORACLE.md]. #adr(8)])
+    #points([Release acceptance requires no vulnerable/unreviewed dependency, no owned-facade failure, no unexplained differential, no selected conformance regression, no failing attack requirement and no supported-provider interoperability failure. Independent review and release SBOM remain obligations.], [Raw license notices, lockfiles, provider image/schema fixtures, receipt JSON/logs and the executable differential remain intact. ADRs carry provenance and interpretation rather than rerun diaries. The pins, comparison classification, deliberate differences and reproduction commands are in #lnk("../ORACLE.md")[ORACLE.md]. #adr(8)])
   ]
   #subsection(title: "Validation gates and continuous integration")[
     #points([Required checks cover formatting, compilation and unit/integration behavior. Bespoke README equality checkers, source-policy audits, gate self-tests and repository-local design checkers are removed; shared pinned Snips synchronizes README excerpts from compiled and tested examples; the imported design check remains. Documentation and conventions are reviewed manually. #adr(19)])
@@ -453,7 +453,7 @@
       [Runtime cryptography], [public gose and kryptos APIs; exact resolution and checksums in `manifest.toml`],
       [HTTP and observations], [HTTP Gun and Sinal Hex version requirements, locked by their manifests, with licenses and package-local design layers],
       [Erlang and Gleam runtime dependencies], [package declarations, resolution manifest and licenses supplied with exact sources],
-      [Differential #term("term-oracle")], [exact test-only oidcc pin; record declarations included from the oidcc development dependency],
+      [Differential #term("term-oracle")], [exact test-only oidcc pin, called through its public functions by the differential],
       [Scripted provider signing], [exact test-only erlang-jose pin; provider fixture lockfiles and notices],
       [Independent providers], [Keycloak image digest, node-provider package locks, OIDF compose image pins and retained harnesses],
       [Raw qualification evidence], [each #term("term-evidence-receipt") under `docs/evidence/`; interpretation in ADRs],

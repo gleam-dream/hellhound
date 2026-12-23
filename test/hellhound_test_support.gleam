@@ -287,9 +287,6 @@ pub type Canned {
   ControlInHeader
   SignedChunkSize
   Gzip
-  ErrorBody
-  HtmlError
-  BadJson
   Truncated
   BadStatus
 }
@@ -311,7 +308,7 @@ pub fn server_stop(server: TestServer) -> Nil
 pub fn ca_der() -> BitArray
 
 /// The oidcc adapter term trusting the test CA and allowing loopback, for
-/// Erlang probes that call raw oidcc.
+/// the raw oidcc side of the differential.
 pub fn test_adapter(timeout_ms: Int) -> Dynamic {
   oidcc_transport.adapter(
     transport.Policy(
@@ -320,11 +317,6 @@ pub fn test_adapter(timeout_ms: Int) -> Dynamic {
       timeout_ms:,
     ),
   )
-}
-
-/// As `test_adapter` but with the default destination policy.
-pub fn strict_adapter() -> Dynamic {
-  oidcc_transport.adapter(transport.policy(transport.Anchors([ca_der()])))
 }
 
 pub fn now_seconds() -> Int {
