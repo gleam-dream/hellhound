@@ -1,7 +1,11 @@
-%% Capture every logger event and Hellhound's HTTP telemetry event during a test,
-%% for secret-sentinel inspection.
+%% Capture every logger event and every Hellhound telemetry event while a
+%% function runs, for secret-sentinel inspection.
 -module(hellhound_capture_ffi).
--export([start/0, stop/0, contains/1, log/2, event/4]).
+-export([during/1, contains/1, events/0, log/2, event/4]).
+
+during(Run) ->
+    start(),
+    try Run() after stop() end.
 
 start() ->
     case ets:whereis(hellhound_capture) of
@@ -10,7 +14,7 @@ start() ->
     end,
     _ = logger:remove_handler(hellhound_capture),
     ok = logger:add_handler(hellhound_capture, ?MODULE, #{level => all}),
-    Events = [[hellhound, http, request]],
+    Events = [[hellhound | Name] || Name <- [[http, request], [login], [refresh], [current_identity], [logout]]],
     telemetry:detach(hellhound_capture),
     ok = telemetry:attach_many(hellhound_capture, Events, fun ?MODULE:event/4, nil),
     nil.
@@ -26,6 +30,13 @@ log(Event, _Config) ->
 
 event(Name, Measurements, Meta, _) ->
     ets:insert(hellhound_capture, {telemetry, term_to_binary({Name, Measurements, Meta})}).
+
+%% The names of the telemetry events captured, each once.
+events() ->
+    lists:usort([
+        iolist_to_binary(lists:join(<<".">>, [atom_to_binary(Part) || Part <- element(1, binary_to_term(Bin))]))
+     || {telemetry, Bin} <- ets:tab2list(hellhound_capture)
+    ]).
 
 %% True when any captured log text or telemetry payload contains `Needle`.
 contains(Needle) ->
