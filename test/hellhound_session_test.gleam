@@ -127,7 +127,7 @@ fn refresh_token_of_latest(provider: support.Provider) -> String {
 }
 
 /// A request that finds another's refresh in flight waits at most the
-/// refresh wait, then answers `RefreshWaitTimedOut` without sending.
+/// refresh wait, then answers `RefreshInProgress` without sending.
 pub fn refresh_wait_is_bounded_test() {
   let provider = support.provider_start(support.Standard)
   let client =
