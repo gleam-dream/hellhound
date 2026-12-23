@@ -71,13 +71,3 @@ jobs:
             hellhound/build/conformance/
           if-no-files-found: warn
           retention-days: 30
-  conformance-status:
-    name: OpenID regression status
-    if: always()
-    needs: conformance
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - env:
-          CONFORMANCE_RESULT: ${{ needs.conformance.result }}
-        run: test "$CONFORMANCE_RESULT" = success

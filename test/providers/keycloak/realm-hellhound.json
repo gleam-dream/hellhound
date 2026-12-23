@@ -143,33 +143,6 @@
           }
         }
       ]
-    },
-    {
-      "clientId": "hellhound-public",
-      "name": "Hellhound public client",
-      "enabled": true,
-      "protocol": "openid-connect",
-      "publicClient": true,
-      "standardFlowEnabled": true,
-      "implicitFlowEnabled": false,
-      "directAccessGrantsEnabled": false,
-      "redirectUris": [
-        "https://localhost:*",
-        "http://127.0.0.1:*",
-        "http://localhost:*"
-      ],
-      "attributes": {
-        "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://localhost:*##http://127.0.0.1:*##http://localhost:*"
-      },
-      "defaultClientScopes": [
-        "web-origins",
-        "acr",
-        "profile",
-        "roles",
-        "email",
-        "basic"
-      ]
     }
   ]
 }

@@ -15,7 +15,7 @@ case "${1:-up}" in
         i=$((i + 1)); [ "$i" -gt 60 ] && { echo "not ready: $url" >&2; exit 1; }; sleep 1
       done
     done
-    [ -f "$ROOT/test/providers/interop/hydra-setup.sh" ] && sh "$ROOT/test/providers/interop/hydra-setup.sh"
+    sh "$ROOT/test/providers/interop/hydra-setup.sh"
     echo "interop providers ready"
     ;;
   logs) $COMPOSE logs --no-color ;;

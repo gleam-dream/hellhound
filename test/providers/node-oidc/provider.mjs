@@ -17,11 +17,9 @@ import crypto from "node:crypto";
 import * as jose from "jose";
 import Provider from "oidc-provider";
 
-const PORT = Number(process.env.PORT ?? 19443);
+const PORT = 19443;
 const ISS = `https://localhost:${PORT}`;
-const PKI =
-  process.env.PKI_DIR ??
-  path.resolve(import.meta.dirname, "../../../build/test-pki");
+const PKI = path.resolve(import.meta.dirname, "../../../build/test-pki");
 
 // OP signing key (RS256) and an EC key the OP also publishes.
 const opRsa = await jose.generateKeyPair("RS256", { extractable: true });
@@ -67,21 +65,9 @@ const clientEs = await clientKey("ES256", "client-es256");
 const clientRs = await clientKey("RS256", "client-rs256");
 
 const SECRET = "hellhound-node-disposable-secret-0123456789";
-const redirectUris = [
-  "https://localhost:1/callback",
-  "https://localhost:18080/callback",
-  "http://127.0.0.1:18080/callback",
-  "http://localhost:18080/callback",
-];
-const postLogout = [
-  "https://localhost:1/logged-out",
-  "https://localhost:18080/logged-out",
-  "http://127.0.0.1:18080/logged-out",
-  "http://localhost:18080/logged-out",
-];
 const common = {
-  redirect_uris: redirectUris,
-  post_logout_redirect_uris: postLogout,
+  redirect_uris: ["https://localhost:1/callback"],
+  post_logout_redirect_uris: ["https://localhost:1/logged-out"],
   response_types: ["code"],
   grant_types: ["authorization_code", "refresh_token", "client_credentials"],
 };
@@ -137,13 +123,6 @@ const provider = new Provider(ISS, {
       token_endpoint_auth_method: "private_key_jwt",
       token_endpoint_auth_signing_alg: "RS256",
       jwks: { keys: [clientRs.pub] },
-    },
-    {
-      ...common,
-      client_id: "hellhound-es-id",
-      client_secret: SECRET,
-      token_endpoint_auth_method: "client_secret_basic",
-      id_token_signed_response_alg: "ES256",
     },
   ],
   pkce: { required: () => true },
@@ -388,7 +367,6 @@ async function applyAction(ctx, action) {
     );
   if (action.omitIdToken) delete body.id_token;
   if (action.dropRefreshToken) delete body.refresh_token;
-  if (action.scope !== undefined) body.scope = action.scope;
   if (action.status) ctx.status = action.status;
   if (action.delayMs) await new Promise((r) => setTimeout(r, action.delayMs));
 }

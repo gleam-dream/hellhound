@@ -53,7 +53,6 @@
             nodejs_22
             python3
             curl
-            lsof
             git
           ];
         };

@@ -22,9 +22,9 @@ const spki = crypto
   )
   .digest("base64");
 
-const QUERY_APP = process.env.QUERY_APP ?? "https://localhost:18080";
-const FORM_APP = process.env.FORM_APP ?? "https://localhost:18081";
-const SHORT_APP = process.env.SHORT_APP ?? "https://localhost:18082";
+const QUERY_APP = "https://localhost:18080";
+const FORM_APP = "https://localhost:18081";
+const SHORT_APP = "https://localhost:18082";
 const ISSUER = "https://localhost:18443/realms/hellhound";
 
 test.use({
@@ -74,7 +74,6 @@ test("query login shows verified identity and custom claim", async ({
     session?.httpOnly && session?.secure,
     `session cookie ${JSON.stringify(session)}`,
   );
-  return { email, department };
 });
 
 test("replayed callback is rejected", async ({ context }) => {
@@ -87,7 +86,6 @@ test("replayed callback is rejected", async ({ context }) => {
       body.includes("no login cookie for this state"),
     `status ${response.status()} ${body}`,
   );
-  return { status: response.status() };
 });
 
 test("refresh rotates the access token", async ({ context }) => {
@@ -104,7 +102,6 @@ test("refresh rotates the access token", async ({ context }) => {
     (await page.textContent("#refresh-outcome")) === "completed",
     "second refresh",
   );
-  return { refreshes: 2 };
 });
 
 test("simultaneous tabs complete independently", async ({ context }) => {
@@ -127,7 +124,6 @@ test("simultaneous tabs complete independently", async ({ context }) => {
     emailA === "bob@example.test" && emailB === "bob@example.test",
     `${emailA} ${emailB}`,
   );
-  return { emailA, emailB };
 });
 
 test("provider denial is reported and clears the login cookie", async ({
@@ -159,7 +155,6 @@ test("provider denial is reported and clears the login cookie", async ({
       secondBody.includes("no login cookie for this state"),
     secondBody,
   );
-  return null;
 });
 
 test("callback without the login cookie leaves the login usable", async ({
@@ -204,7 +199,6 @@ test("callback without the login cookie leaves the login usable", async ({
     (await page.textContent("#email")) === "alice@example.test",
     "legitimate browser completes",
   );
-  return null;
 });
 
 test("expired login is rejected", async ({ context }) => {
@@ -218,7 +212,6 @@ test("expired login is rejected", async ({ context }) => {
   // The login cookie's Max-Age equals the login lifetime, so the browser
   // has already dropped it: the callback carries no login cookie.
   assert.ok(body.includes("no login cookie for this state"), body);
-  return null;
 });
 
 test("form_post login completes and clears the login cookie", async ({
@@ -239,7 +232,6 @@ test("form_post login completes and clears the login cookie", async ({
     (await page.textContent("#email")) === "alice@example.test",
     "email",
   );
-  return null;
 });
 
 test("logout ends local and provider sessions", async ({ context }) => {
@@ -258,5 +250,4 @@ test("logout ends local and provider sessions", async ({ context }) => {
   // The provider session ended: login shows the Keycloak form again.
   await page.goto(`${QUERY_APP}/login`);
   await page.waitForSelector("#kc-form-login", { timeout: 15000 });
-  return null;
 });

@@ -1,6 +1,4 @@
-# Seed template for lefthook. Install the hooks with `lefthook install`
-# (lefthook is provided by the flake devShell).
-#
+# Install the hooks with `lefthook install`.
 # The pre-commit hook formats only STAGED files via `nix fmt` and re-stages
 # the results (stage_fixed: true). A commit with unformatted code is fixed
 # in place and succeeds — no re-commit needed — and unstaged hunks of a

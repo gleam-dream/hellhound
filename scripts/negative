@@ -1,10 +1,29 @@
 #!/bin/sh
-# Negative compiler tests: each test_negative/*.gleam must FAIL to compile as
-# a separate consumer package using public imports, with an error mentioning
-# the text on its `// expect:` line.
+# Negative compiler tests: each test_negative/*.gleam of a package must FAIL to
+# compile as a separate consumer package using public imports, with an error
+# mentioning the text on its `// expect:` line.
+#   scripts/negative [hellhound | hellhound_postgres]
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-WORK="$ROOT/build/negative"
+PACKAGE=${1:-hellhound}
+case "$PACKAGE" in
+  hellhound)
+    SOURCE=$ROOT
+    CONTROL='import hellhound
+pub fn main(identity: hellhound.VerifiedIdentity) -> hellhound.IdentityKey {
+  hellhound.identity_key(identity)
+}'
+    ;;
+  hellhound_postgres)
+    SOURCE=$ROOT/integrations/hellhound_postgres
+    CONTROL='import hellhound_postgres
+pub fn main(settings: hellhound_postgres.Config) -> Result(hellhound_postgres.Adapter, hellhound_postgres.Error) {
+  hellhound_postgres.new(settings)
+}'
+    ;;
+  *) echo "usage: $0 [hellhound | hellhound_postgres]" >&2; exit 2 ;;
+esac
+WORK="$ROOT/build/negative/$PACKAGE"
 rm -rf "$WORK"; mkdir -p "$WORK/src"
 cat >"$WORK/gleam.toml" <<TOML
 name = "negative"
@@ -12,15 +31,15 @@ version = "0.0.0"
 target = "erlang"
 [dependencies]
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
-hellhound = { path = "$ROOT" }
+$PACKAGE = { path = "$SOURCE" }
 TOML
-cp "$ROOT/manifest.toml" "$WORK/manifest.toml" 2>/dev/null || true
+# The adapter resolves without a lock, as an application adding it would.
+[ "$PACKAGE" != hellhound ] || cp "$ROOT/manifest.toml" "$WORK/manifest.toml"
 python3 "$ROOT/scripts/prepare-dependencies.py" "$WORK"
 failures=0
-for file in "$ROOT"/test_negative/*.gleam; do
+for file in "$SOURCE"/test_negative/*.gleam; do
   name=$(basename "$file" .gleam)
   expect=$(sed -n 's#^// expect: ##p' "$file" | head -1)
-  rm -f "$WORK"/src/*.gleam
   cp "$file" "$WORK/src/negative.gleam"
   if output=$(cd "$WORK" && gleam build 2>&1); then
     echo "FAIL $name: compiled but must not"; failures=$((failures + 1))
@@ -32,11 +51,11 @@ for file in "$ROOT"/test_negative/*.gleam; do
   fi
 done
 # The positive control must compile, proving failures are not environmental.
-cat >"$WORK/src/negative.gleam" <<'GLEAM'
-import hellhound
-pub fn main(identity: hellhound.VerifiedIdentity) -> hellhound.IdentityKey {
-  hellhound.identity_key(identity)
-}
-GLEAM
-if (cd "$WORK" && gleam build >/dev/null 2>&1); then echo "ok   positive control"; else echo "FAIL positive control"; failures=$((failures + 1)); fi
+printf '%s\n' "$CONTROL" >"$WORK/src/negative.gleam"
+if output=$(cd "$WORK" && gleam build --warnings-as-errors 2>&1); then
+  echo "ok   positive control"
+else
+  echo "FAIL positive control"; printf '%s\n' "$output" | tail -15
+  failures=$((failures + 1))
+fi
 [ "$failures" -eq 0 ]
