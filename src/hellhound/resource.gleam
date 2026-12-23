@@ -67,9 +67,8 @@
 //// Local validation cannot see revocation: a JWT access token stays valid
 //// until `exp` even after the provider revoked it. A resource server that
 //// must refuse a revoked token at once uses introspection
-//// (`hellhound.introspect`, the second recipe below); otherwise keep access
-//// tokens short-lived. `hellhound/testing.revoke_access_token` shows both
-//// sides in a test.
+//// (`hellhound.introspect`); otherwise keep access tokens short-lived.
+//// `hellhound/testing.revoke_access_token` shows both sides in a test.
 ////
 //// ## With Relay
 ////
@@ -77,74 +76,12 @@
 //// request's correlation to an attestation. `verifier` builds the
 //// validation half; its `on_error` maps a wrong-audience token to Relay's
 //// `IssuedForAnotherResource`. Relay's `admit` checks the endpoint scopes
-//// itself, so leave `with_required_scopes` unset. The recipe below, and the introspection
-//// variant for opaque tokens or immediate revocation, is compiled against
-//// Relay by `scripts/relay-recipe` on every gate run:
-////
-//// ```gleam
-//// import gleam/option.{type Option, None, Some}
-//// import relay/authorization.{type Attestation, type Verifier}
-//// import hellhound
-//// import hellhound/resource
-////
-//// pub type Principal {
-////   Principal(subject: String, client_id: Option(String), scopes: List(String))
-//// }
-////
-//// /// Local RFC 9068 validation: no provider request per token. A token for
-//// /// another resource gets Relay's "issued for another resource" challenge.
-//// pub fn jwt_verifier(validator: resource.Validator(id)) -> Verifier(Principal) {
-////   let verify =
-////     resource.verifier(
-////       validator,
-////       authorization.token_value,
-////       attest,
-////       on_error: refuse,
-////     )
-////   use token, _correlation <- authorization.verifier("hellhound-jwt")
-////   verify(token)
-//// }
-////
-//// fn refuse(kind: resource.ErrorKind) -> authorization.VerificationError {
-////   case kind {
-////     resource.Rejected | resource.Forbidden -> authorization.BearerRejected
-////     resource.WrongAudience -> authorization.IssuedForAnotherResource
-////     resource.Unavailable -> authorization.VerifierUnavailable
-////   }
-//// }
-////
-//// fn attest(claims: resource.AccessClaims(id)) -> Attestation(Principal) {
-////   let scopes = resource.scopes(claims)
-////   authorization.attestation(
-////     Principal(resource.subject(claims), Some(resource.client_id(claims)), scopes),
-////     resource.audiences(claims),
-////     scopes,
-////   )
-//// }
-////
-//// /// RFC 7662 introspection: one provider request per token, so a revoked
-//// /// token is refused at once. The request's correlation tags the provider
-//// /// call, so it joins the MCP request in telemetry.
-//// pub fn introspection_verifier(client: hellhound.Client) -> Verifier(Principal) {
-////   use token, correlation <- authorization.verifier("hellhound-introspection")
-////   let client = hellhound.with_correlation(client, correlation)
-////   case hellhound.introspect(client, authorization.token_value(token)) {
-////     Ok(hellhound.ActiveToken(hellhound.TokenInfo(subject: Some(subject), ..) as info)) ->
-////       Ok(authorization.attestation(
-////         Principal(subject, info.client_id, info.scopes),
-////         info.audiences,
-////         info.scopes,
-////       ))
-////     Ok(hellhound.ActiveToken(hellhound.TokenInfo(subject: None, ..))) ->
-////       Error(authorization.VerifierUnmapped)
-////     Ok(hellhound.InactiveToken) | Error(hellhound.IntrospectionTokenTooLarge) ->
-////       Error(authorization.BearerRejected)
-////     Error(hellhound.IntrospectionNotSupported)
-////     | Error(hellhound.IntrospectionFailed(_)) ->
-////       Error(authorization.VerifierUnavailable)
-////   }
-//// }
-//// ```
+//// itself, so leave `with_required_scopes` unset. The
+//// [Relay recipe](https://github.com/gleam-dream/hellhound/blob/main/relay_consumer/src/recipe.gleam)
+//// holds this verifier and the introspection variant for opaque tokens or
+//// immediate revocation; it is compiled and tested against Relay. The link
+//// shows the `main` branch: for a release, open the same file at the tag
+//// `v<version>`.
 
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}

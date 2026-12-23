@@ -149,10 +149,7 @@ pub fn new(config: Config) -> Result(Client, StartError) {
       },
       pool: transport.new_pool(),
     )
-  let keys = case config.sealing_key {
-    Some(key) -> sealed.keys(key, config.previous_sealing_keys)
-    None -> sealed.ephemeral()
-  }
+  let keys = option.lazy_unwrap(config.sealing_keys, sealed.ephemeral)
   let timeout = config.store_timeout_ms
   let custody_port = case config.custody_store, names.memory_custody {
     Some(store), _ -> port.Port(store:, timeout_ms: timeout)
@@ -2029,8 +2026,9 @@ pub type SessionError {
   /// returned new tokens, the error is `RefreshUnconfirmed` instead.
   SessionStoreUnavailable
   /// The stored session did not open (tampering, or an unknown sealing
-  /// key). An operator must act: the record is kept, and `logout` would
-  /// delete it.
+  /// key). An operator must act, for example by giving the client the missing
+  /// key again. The record is kept until it expires: `logout` cannot open it
+  /// either, and answers `LogoutStoreUnavailable`.
   SessionRecordUnreadable
   /// The session has no access token.
   SessionHasNoAccessToken
@@ -3005,7 +3003,7 @@ pub fn session_error_action(error: SessionError) -> Action {
     SessionNotFound | SessionLost -> Reauthenticate
     // The record is there and this node cannot open it, which an unknown
     // sealing key causes for every session at once. Signing in again would
-    // delete records that the right key still opens.
+    // abandon sessions that the right key still opens.
     SessionRecordUnreadable -> FixConfiguration
     SessionHasNoAccessToken | RefreshTokenUnavailable | RefreshRevoked ->
       Reauthenticate

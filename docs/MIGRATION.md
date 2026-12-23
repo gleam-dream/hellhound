@@ -1,3 +1,52 @@
+# Migrating from Hellhound 0.5 to 0.6
+
+| Change                                                                | Who must act                                               |
+| --------------------------------------------------------------------- | ---------------------------------------------------------- |
+| [One setting for the sealing keys](#one-setting-for-the-sealing-keys) | Applications that call `config.with_previous_sealing_keys` |
+| [PostgreSQL adapter 0.2.4](#postgresql-adapter-024)                   | Applications that use `hellhound_postgres`                 |
+
+## One setting for the sealing keys
+
+**What changed.** `config.with_sealing_keys(current:, previous:)` replaces `config.with_previous_sealing_keys`. `config.with_sealing_key` still sets one key, and now also clears any previous keys, so do not call it after `with_sealing_keys`.
+
+**Why.** Without a custody store, a configuration with previous keys and no current key was accepted and its keys were ignored. The client then sealed login cookies with a random key in memory, so a callback that reached another node, or came after a restart, failed.
+
+**What to do.** Give both kinds of key in one call:
+
+```gleam
+// 0.5
+config
+|> config.with_sealing_key(new_key)
+|> config.with_previous_sealing_keys([old_key])
+// 0.6
+config
+|> config.with_sealing_keys(current: new_key, previous: [old_key])
+```
+
+If your configuration called `with_previous_sealing_keys` alone, those keys had no effect. Choose the current key and pass it as `current`.
+
+Stored sessions and login cookies keep their format, so nodes on 0.5 and 0.6 that hold the same keys can run together. Upgrade first and rotate a key in a later deployment.
+
+### Rotate a key across several nodes
+
+A node refuses every session and login sealed with a key it does not have. When nodes restart one at a time, rotate in three deployments, and finish each on every node before you start the next:
+
+| Step | Keys on every node                                         | Effect                            |
+| ---- | ---------------------------------------------------------- | --------------------------------- |
+| 1    | `with_sealing_keys(current: old_key, previous: [new_key])` | Every node can read the new key   |
+| 2    | `with_sealing_keys(current: new_key, previous: [old_key])` | Every node seals with the new key |
+| 3    | `with_sealing_key(new_key)`                                | The old key is gone               |
+
+**Before step 3**, wait after the last node has finished step 2 for the longer of the idle period (`with_session_lifetime`, 1 hour by default) and the login lifetime (`with_login_lifetime`, 10 minutes by default). By then every session still in use has been sealed again with the new key, and every login cookie sealed with the old one has expired.
+
+**If sessions answer `SessionRecordUnreadable`, or logins `LoginCookieInvalid`, after a deployment**, a node lacks a key. Give every node the missing key again at once, as a `previous` key. An unreadable session stays in the store but its use cannot be recorded, so it passes its idle limit, within the hour by default. After that its user must sign in again.
+
+**To roll back**, go back one step at a time, on every node. Do not go from step 2 straight to the old key alone: sessions and logins already sealed with the new key become unreadable. From step 1, return to the old key alone at any time if no node ever reached step 2. If one did, first wait as before step 3, counted from the last node's return to step 1.
+
+## PostgreSQL adapter 0.2.4
+
+`hellhound_postgres` 0.2.3 requires Hellhound below 0.6.0, so it cannot be resolved with Hellhound 0.6. Release 0.2.4 is the first that accepts it. Move to both together.
+
 # Migrating from Hellhound 0.4 to 0.5
 
 Hellhound 0.5.0 breaks the resource-server API. Change the dependency to `hellhound >= 0.5.0 and < 0.6.0` in `gleam.toml`. Applications that do not use `hellhound/resource` change nothing else.
@@ -174,7 +223,7 @@ A login that 0.3 started has no 0.4 login cookie, and its server-side record is 
 - Without `with_sealing_key`, each client seals with a random key held in memory. A callback must then reach the node that started the login, before a restart; this matches the 0.3 in-memory store.
 - To complete logins on any node, give every node that serves callbacks the same 32-byte sealing key (`config.sealing_key`). This replaces a durable transaction store.
 - Keep the key secret and stable across restarts. A cookie sealed with a key the client no longer holds is refused as `LoginCookieInvalid`.
-- Rotate with `config.with_previous_sealing_keys`: seal with the new key and keep the old key in the previous list for at least the login lifetime and, with durable custody, for as long as records sealed with it exist. Removing the old key earlier makes its pending logins fail with `LoginCookieInvalid`.
+- Rotate with `config.with_previous_sealing_keys`, which 0.6 replaces. When nodes restart one at a time, first give every node the new key as a previous key, then seal with the new key and keep the old one as previous, and only then remove the old key. [Rotate a key across several nodes](#rotate-a-key-across-several-nodes) gives the waiting time and the way back.
 
 ## Login errors changed
 
