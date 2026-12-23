@@ -562,7 +562,7 @@ pub fn verify(
   )
   let string_claim = fn(name) { protocol.string_claim(claims, name) }
   let time = fn(name) {
-    protocol.int_claim(claims, name)
+    protocol.time_claim(claims, name)
     |> option.map(timestamp.from_unix_seconds)
   }
   use expires_at <- result.try(option.to_result(

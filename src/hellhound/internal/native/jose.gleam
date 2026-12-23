@@ -90,7 +90,7 @@ pub fn verify_id_token(
     Some(sub) if sub != "" -> Ok(Nil)
     _ -> missing("sub")
   })
-  use _ <- result.try(case protocol.int_claim(claims, "iat") {
+  use _ <- result.try(case protocol.time_claim(claims, "iat") {
     Some(_) -> Ok(Nil)
     None -> missing("iat")
   })
@@ -192,7 +192,7 @@ pub fn verify_access_token(
     Some(sub) if sub != "" -> Ok(Nil)
     _ -> missing("sub")
   })
-  use _ <- result.try(case protocol.int_claim(claims, "iat") {
+  use _ <- result.try(case protocol.time_claim(claims, "iat") {
     Some(_) -> Ok(Nil)
     None -> missing("iat")
   })
@@ -343,7 +343,7 @@ fn verify_signed(
         }),
       )
       // gose applied the tolerance to `exp` as well; expiry gets none.
-      case jwt.decode(verified, decode.at(["exp"], seconds())) {
+      case jwt.decode(verified, decode.at(["exp"], protocol.numeric_date())) {
         Ok(exp) ->
           case unix_seconds(expect.now) < exp {
             True -> Ok(verified)
@@ -354,11 +354,6 @@ fn verify_signed(
       }
     }
   }
-}
-
-/// A NumericDate, truncated like gose does for fractional values.
-fn seconds() -> decode.Decoder(Int) {
-  decode.one_of(decode.int, [decode.map(decode.float, float.truncate)])
 }
 
 fn unix_seconds(now: Timestamp) -> Int {
