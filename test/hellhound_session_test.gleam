@@ -532,8 +532,10 @@ pub fn a_refresh_that_outlasts_the_idle_period_succeeds_test() {
     support.Refresh(refresh_token_of(provider)),
     support.Delay(600),
   )
+  // The idle period ends once the refresh is at the provider, not before.
+  let requests = support.token_requests(provider)
   process.spawn(fn() {
-    process.sleep(200)
+    wait_for_requests(provider, requests + 1, 500)
     support.clock_set(clock, base + 61)
   })
   let assert Ok(_) = hellhound.refresh(client, session)

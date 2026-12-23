@@ -162,7 +162,9 @@ pub fn both_releases_recover_on_one_record_test() {
       assert released_publish(rig, first) == support.ReleasedReceipt
       let assert custody.Published(_) = custody.publish(rig.custody, first)
     })
+    // The eighth later publication pushes the first out of the list.
     refresh_by(rig, released: False)
+    assert released_publish(rig, first) == support.ReleasedRejected
     refresh_by(rig, released: True)
     assert released_publish(rig, first) == support.ReleasedRejected
     let assert Ok(current) = custody.get(rig.custody, "ref-a")
@@ -185,7 +187,10 @@ fn refresh_by(rig: Rig, released released: Bool) -> custody.Publish {
       dispatch_id: dispatch.dispatch_id,
       command_id: id,
       revision: dispatch.revision,
-      update: update(),
+      update: custody.Update(
+        ..update(),
+        refresh_token: custody.ReplaceWith("rt-" <> id),
+      ),
     )
   case released {
     True -> {
@@ -197,6 +202,8 @@ fn refresh_by(rig: Rig, released released: Bool) -> custody.Publish {
       Nil
     }
   }
+  let assert Ok(stored) = custody.get(rig.custody, "ref-a")
+  assert stored.entry.tokens.refresh_token == Some("rt-" <> id)
   publish
 }
 
@@ -214,12 +221,14 @@ fn released_publish(rig: Rig, command: custody.Publish) -> support.Released {
       sealed: record.sealed,
     )
   let assert Ok(json) = bit_array.to_string(plaintext)
+  let assert custody.ReplaceWith(refresh_token) = command.update.refresh_token
   let answer =
     support.released_publish(
       json,
       command.dispatch_id,
       command.command_id,
       command.update.access_token,
+      refresh_token,
       support.clock_read(rig.clock),
     )
   case answer {

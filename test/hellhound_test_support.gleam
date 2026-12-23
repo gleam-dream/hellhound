@@ -34,6 +34,7 @@ pub fn released_publish(
   dispatch: String,
   command: String,
   access_token: String,
+  refresh_token: String,
   now: Int,
 ) -> Released
 
