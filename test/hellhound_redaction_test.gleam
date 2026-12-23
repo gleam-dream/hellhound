@@ -23,6 +23,9 @@ fn capture(run: fn() -> a) -> a
 @external(erlang, "hellhound_capture_ffi", "events")
 fn captured_events() -> List(String)
 
+@external(erlang, "hellhound_capture_ffi", "defined_events")
+fn defined_events() -> List(String)
+
 @external(erlang, "hellhound_capture_ffi", "contains")
 fn captured(needle: String) -> Bool
 
@@ -122,6 +125,7 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
   let assert Ok(snapshot) =
     custody.get(client.custody, hellhound.session_reference(session))
   let assert Some(refresh_token) = snapshot.entry.tokens.refresh_token
+  let assert Some(id_token) = snapshot.entry.tokens.id_token
   support.script(
     provider,
     support.Refresh(refresh_token),
@@ -131,7 +135,8 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
   support.script(provider, support.Userinfo, support.Sub("SENTINEL-OTHER-SUB"))
   let info = hellhound.userinfo(client, session)
 
-  // The other two operations that emit an event.
+  // The other two operations that emit an event. Every defined event must
+  // occur, so a new one extends this flow.
   let #(r6, s6) = run("SENTINEL-CODE-CURRENT", None)
   let assert Ok(other) = r6
   let assert Ok(other_access) = hellhound.access_token(client, other)
@@ -139,11 +144,8 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
   let assert Ok(bound) = hellhound.claims_age(client, duration.minutes(30))
   let assert Ok(_) = hellhound.current_identity(client, other, bound)
   let assert Ok(_) = hellhound.logout(client, other, hellhound.default_logout())
-  assert captured_events()
-    == [
-      "hellhound.current_identity", "hellhound.http.request", "hellhound.login",
-      "hellhound.logout", "hellhound.refresh",
-    ]
+  assert list.length(defined_events()) >= 5
+  assert captured_events() == defined_events()
 
   let errors =
     [
@@ -168,6 +170,9 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
       hellhound.access_token_value(access),
       hellhound.access_token_value(other_access.token),
       refresh_token,
+      id_token,
+      hellhound.session_reference(session),
+      hellhound.session_reference(other),
     ])
     |> list.append(issued_refresh_tokens)
     |> list.append(other_refresh_tokens)
