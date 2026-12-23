@@ -8,8 +8,8 @@
 //// scopes. An issuer that does not issue RFC 9068 tokens is named by its
 //// profile.
 //// `hellhound.introspect` (RFC 7662) is the alternative for opaque tokens or
-//// immediate revocation. The Relay admission recipes for both are in the
-//// README and compiled by `scripts/relay-recipe`.
+//// immediate revocation. The Relay admission recipes for both are in
+//// `relay_consumer/src/recipe.gleam`.
 
 import gleam/option.{type Option, None, Some}
 import gleam/result
