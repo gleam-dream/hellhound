@@ -427,7 +427,7 @@ fn read_alive(
   custody: Custody,
   reference: String,
 ) -> Result(SessionToken, ReadError) {
-  use #(entry, version) <- result.map(live(
+  use #(entry, version) <- result.try(live(
     custody,
     reference,
     None,
@@ -466,15 +466,25 @@ fn touch(
   entry: Entry,
   version: Int,
   now: Int,
-) -> SessionToken {
+) -> Result(SessionToken, ReadError) {
   let granularity = int.clamp(custody.idle / 10, 1, 60)
   case now - entry.last_used_at >= granularity {
-    False -> alive_now(reference, entry)
+    False -> Ok(alive_now(reference, entry))
     True -> {
       let touched = Entry(..entry, last_used_at: now)
       case write(custody, reference, Live(touched), version) {
-        Ok(store.Written) -> alive_now(reference, touched)
-        _ -> alive_now(reference, entry)
+        Ok(store.Written) -> Ok(alive_now(reference, touched))
+        // The session has changed since it was read.
+        Ok(store.VersionConflict) -> {
+          use #(entry, _) <- result.map(live(
+            custody,
+            reference,
+            None,
+            read(custody, reference),
+          ))
+          alive_now(reference, entry)
+        }
+        Error(_) -> Ok(alive_now(reference, entry))
       }
     }
   }
@@ -820,9 +830,16 @@ pub fn report(
     // write makes a late one conflict.
     NotUsed(_) if held || version == dispatch.version ->
       record(Entry(..entry, refresh: Ready))
-    Unusable(why) if held -> record(Entry(..entry, refresh: Spent(why)))
-    // An earlier report of this dispatch was recorded without an answer.
-    _ -> Unchanged(Recorded)
+    Unusable(why) if entry.revision == dispatch.revision ->
+      record(Entry(..entry, refresh: Spent(why)))
+    // An earlier report saved them, and its answer was lost: only the holder
+    // of a reservation can move the session to a new revision.
+    Refreshed(_) -> Unchanged(Recorded)
+    // The refresh token is free: an earlier report said so, or the reservation
+    // never landed. It cannot land now, because the version has moved on.
+    NotUsed(_) -> Unchanged(Recorded)
+    // The spent refresh token is no longer the one of this session.
+    Unusable(_) -> Unchanged(Recorded)
   }
 }
 

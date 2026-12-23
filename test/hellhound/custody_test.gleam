@@ -100,6 +100,42 @@ pub fn replay_after_removal_reports_the_session_ended_test() {
   assert custody.install(rig.custody, install) == custody.InstallEnded
 }
 
+/// A read restarts the idle period with a write. When that write conflicts,
+/// the read was old: the token comes from a new read.
+pub fn a_conflicting_touch_reads_again_test() {
+  let rig = rig(100_000, 100_000)
+  assert custody.install(rig.custody, command(rig, "a")) == custody.Installed(1)
+  support.clock_set(rig.clock, 10_100)
+  let ask = fn(meanwhile) {
+    let store =
+      store.new(
+        get: store.get(rig.store, _),
+        put: fn(record, condition) {
+          meanwhile()
+          store.put(rig.store, record, condition)
+        },
+        delete_expired: store.delete_expired(rig.store, _),
+      )
+    custody.token(
+      custody.Custody(..rig.custody, port: port.Port(store:, timeout_ms: 5000)),
+      "ref-a",
+      custody.NewerThan(0),
+    )
+  }
+  let removed =
+    ask(fn() {
+      let assert custody.Removed(..) =
+        custody.remove(
+          rig.custody,
+          "ref-a",
+          "provider",
+          custody.RevokeLateTokens,
+        )
+      Nil
+    })
+  assert removed == Error(custody.Gone(custody.Missing))
+}
+
 pub fn an_old_command_is_refused_not_reinstalled_test() {
   let rig = rig(100_000, 100_000)
   let install = command(rig, "old")
@@ -149,6 +185,21 @@ fn token_of(rig: Rig) -> String {
 fn value(token: custody.SessionToken) -> String {
   let assert Some(token) = custody.access_token(token)
   custody.reveal(token)
+}
+
+/// The store has lost the reservation, although it confirmed it. The refresh
+/// token is spent all the same, and must never be sent again.
+pub fn a_spent_refresh_token_is_recorded_without_its_reservation_test() {
+  let rig = rig(100_000, 100_000)
+  installed(rig)
+  let assert Ok(Some(before)) = store.get(rig.store, record_key("ref-a"))
+  let dispatch = reserved(rig, 1)
+  let assert Ok(store.Written) =
+    store.put(rig.store, before, store.AtVersion(before.version + 1))
+  let assert custody.Recorded(_) =
+    custody.report(rig.custody, dispatch, custody.Unusable(custody.Refused))
+  assert reserve(rig, 1)
+    == custody.NotFree(custody.RefreshTokenSpent(custody.Refused))
 }
 
 /// The provider kept its refresh token, so an answer that was not saved costs
