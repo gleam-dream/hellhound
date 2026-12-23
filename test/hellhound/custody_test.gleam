@@ -3,6 +3,7 @@
 //// sealing and tampering.
 
 import gleam/bit_array
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -124,6 +125,7 @@ pub fn an_expired_lease_quarantines_but_accepts_its_publication_test() {
         provider: "provider",
         dispatch_id: dispatch.dispatch_id,
         command_id: "p1",
+        revision: dispatch.revision,
         update: update(),
       ),
     )
@@ -138,10 +140,113 @@ pub fn an_expired_lease_quarantines_but_accepts_its_publication_test() {
         provider: "provider",
         dispatch_id: dispatch.dispatch_id,
         command_id: "p1",
+        revision: dispatch.revision,
         update: update(),
       ),
     )
   assert again.entry.revision == 2
+}
+
+/// During a rolling upgrade both releases publish to one record. A 0.5.2 node
+/// keeps its receipt for eight publications, whichever node made them, and
+/// this release answers an older one from the revision.
+pub fn both_releases_recover_on_one_record_test() {
+  let rig = rig(100_000, 100_000)
+  let assert custody.Installed(1) =
+    custody.install(rig.custody, command(rig, "a"))
+  // The first publication comes from either release, and so do later ones.
+  list.each([0, 1], fn(offset) {
+    let first = refresh_by(rig, released: offset == 0)
+    list.each([1, 2, 3, 4, 5, 6, 7], fn(n) {
+      refresh_by(rig, released: { n + offset } % 2 == 0)
+      assert released_publish(rig, first) == support.ReleasedReceipt
+      let assert custody.Published(_) = custody.publish(rig.custody, first)
+    })
+    // The eighth later publication pushes the first out of the list.
+    refresh_by(rig, released: False)
+    assert released_publish(rig, first) == support.ReleasedRejected
+    refresh_by(rig, released: True)
+    assert released_publish(rig, first) == support.ReleasedRejected
+    let assert Ok(current) = custody.get(rig.custody, "ref-a")
+    let assert custody.Published(answered) = custody.publish(rig.custody, first)
+    assert answered == current
+  })
+}
+
+/// Reserve with this release and publish with either one.
+fn refresh_by(rig: Rig, released released: Bool) -> custody.Publish {
+  let assert Ok(current) = custody.get(rig.custody, "ref-a")
+  let revision = current.entry.revision
+  let id = "p" <> int.to_string(revision)
+  let assert custody.Reserved(dispatch) =
+    custody.reserve(rig.custody, "ref-a", "provider", revision, id, 30)
+  let publish =
+    custody.Publish(
+      reference: "ref-a",
+      provider: "provider",
+      dispatch_id: dispatch.dispatch_id,
+      command_id: id,
+      revision: dispatch.revision,
+      update: custody.Update(
+        ..update(),
+        refresh_token: custody.ReplaceWith("rt-" <> id),
+      ),
+    )
+  case released {
+    True -> {
+      let assert support.ReleasedWrote(_) = released_publish(rig, publish)
+      Nil
+    }
+    False -> {
+      let assert custody.Published(_) = custody.publish(rig.custody, publish)
+      Nil
+    }
+  }
+  let assert Ok(stored) = custody.get(rig.custody, "ref-a")
+  assert stored.entry.tokens.refresh_token == Some("rt-" <> id)
+  publish
+}
+
+fn released_publish(rig: Rig, command: custody.Publish) -> support.Released {
+  let key = record_key("ref-a")
+  let assert Ok(Some(record)) = store.get(rig.store, key)
+  let kind = "hellhound.session.v1"
+  let keys = rig.custody.keys
+  let assert Ok(plaintext) =
+    sealed.open(
+      keys,
+      kind:,
+      key:,
+      version: record.version,
+      sealed: record.sealed,
+    )
+  let assert Ok(json) = bit_array.to_string(plaintext)
+  let assert custody.ReplaceWith(refresh_token) = command.update.refresh_token
+  let answer =
+    support.released_publish(
+      json,
+      command.dispatch_id,
+      command.command_id,
+      command.update.access_token,
+      refresh_token,
+      support.clock_read(rig.clock),
+    )
+  case answer {
+    support.ReleasedWrote(json) -> {
+      let version = record.version + 1
+      let plaintext = bit_array.from_string(json)
+      let sealed = sealed.seal(keys, kind:, key:, version:, plaintext:)
+      let assert Ok(store.Written) =
+        store.put(
+          rig.store,
+          store.Record(..record, version:, sealed:),
+          store.AtVersion(record.version),
+        )
+      Nil
+    }
+    _ -> Nil
+  }
+  answer
 }
 
 pub fn settlement_releases_revokes_or_quarantines_test() {

@@ -22,6 +22,10 @@ minor version may break compatibility.
 
 ### Fixed
 
+- `access_token` no longer returns the old token when a logout ends the session
+  while the provider is refusing its refresh. It answers `SessionNotFound`, and
+  so do `refresh`, `current_identity` and `userinfo`, which answered
+  `SessionStoreUnavailable`.
 - `testing.with_trust_anchor`: several starts that share a directory on a busy
   machine no longer fail with `AnchorLocked` because another start is still
   creating or checking its keys. The lock now covers only the file reads and
@@ -35,9 +39,12 @@ minor version may break compatibility.
   `userinfo` can return it where they used the old, still valid access token
   before. `[hellhound, refresh]` telemetry reports these refreshes as
   `unconfirmed` instead of `unavailable`.
-- `recover_refresh` no longer returns tokens past the session's absolute
-  lifetime. It answers `SessionNotFound`, as every other use of the session
-  does.
+- `recover_refresh` no longer returns tokens for a session past its absolute or
+  idle lifetime, and no longer revives an idle one. It answers
+  `SessionNotFound`, as every other use of the session does.
+- `recover_refresh` with an old recovery returns the session's current tokens
+  however many refreshes followed. After eight, it answered
+  `RefreshQuarantined` for a session that still worked.
 
 ## 0.5.0
 
