@@ -2806,6 +2806,7 @@ fn dispatch_refresh(client: Client, dispatch: custody.Dispatch) -> Renewal {
               provider: client.provider,
               dispatch_id: dispatch.dispatch_id,
               command_id: dispatch.command_id,
+              revision: dispatch.revision,
               update:,
             )
           case identity_from(dispatch.identity) {
@@ -2942,9 +2943,9 @@ fn publish(
 /// Resubmit an unconfirmed publication. The provider is not called; custody
 /// returns the published session if it already accepted it, so repeating the
 /// call is safe. While the store still fails it returns `RefreshUnconfirmed`
-/// again. Past the session's absolute lifetime it returns
-/// `SessionNotFound`. Recover promptly: custody remembers the session's last
-/// eight publications, and answers an older one with `RefreshQuarantined`.
+/// again. Once the session has ended, by logout or by its absolute or idle
+/// lifetime, it returns `SessionNotFound`. Repeating an old recovery returns
+/// the session's current tokens.
 pub fn recover_refresh(
   client: Client,
   recovery: RefreshRecovery,
