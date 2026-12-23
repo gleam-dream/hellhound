@@ -302,13 +302,18 @@ pub fn a_stored_issue_time_in_the_future_renews_test() {
 
 /// Past the bound, a session that was never given a refresh token cannot
 /// renew: the person signs in again, and nothing is sent.
+/// An empty one in the login's answer is none.
 pub fn a_session_without_a_refresh_token_must_reauthenticate_test() {
+  use behaviour <- list.each([
+    support.DropRefreshToken,
+    support.TokenField("refresh_token", ""),
+  ])
   let provider = support.provider_start(support.Standard)
   claims(provider, [issued_ago(1000)])
   let client = start(settings(provider))
   let assert Ok(redirect) =
     hellhound.begin_login(client, hellhound.default_login())
-  support.script(provider, support.Code("code-1"), support.DropRefreshToken)
+  support.script(provider, support.Code("code-1"), behaviour)
   let assert Ok(session) =
     hellhound.complete_login(client, authorize(provider, redirect, "code-1"))
   let requests = support.token_requests(provider)
