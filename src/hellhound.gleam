@@ -580,7 +580,7 @@ pub type ProviderFailure {
   MalformedProviderResponse
   /// The provider's metadata issuer differs from the configured issuer.
   IssuerMismatch
-  /// A backend failure Hellhound does not classify further.
+  /// A provider failure Hellhound does not classify further.
   UnclassifiedBackendFailure
   /// `current_identity` did not start a claims renewal: an earlier renewal on
   /// this node met a provider fault less than 60 s ago, or the one probe
@@ -1500,10 +1500,8 @@ fn identity_problem(reason: String, claim: Option(String)) -> IdentityProblem {
   }
 }
 
-/// Hellhound's own binding checks on verified claims. The backend already
-/// verified signature, issuer, audience, time, nonce and authorized party;
-/// these checks bind the result to the consumed login and fail closed if a
-/// backend did not.
+/// Checks that bind verified claims to this login. Token verification already
+/// made most of them; they are repeated here so that they fail closed.
 fn accept_identity(
   client: Client,
   material: login.Material,

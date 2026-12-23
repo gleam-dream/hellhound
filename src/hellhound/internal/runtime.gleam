@@ -22,7 +22,7 @@ pub type Names {
     supervisor: process.Name(Nil),
     provider: process.Name(provider.Message),
     sweeper: process.Name(sweeper.Message),
-    /// The in-memory stores, when no durable store is configured.
+    /// The in-memory store, when no durable store is configured.
     memory_custody: Option(process.Name(memory_store.Message)),
     pool: transport.Pool,
   )

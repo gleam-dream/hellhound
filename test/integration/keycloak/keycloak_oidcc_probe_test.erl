@@ -1,7 +1,6 @@
 %% Exact oidcc 3.9.0 calls, options and return shapes against the
-%% pinned Keycloak, through Hellhound's transport adapter. This module calls raw
-%% oidcc (not Hellhound) to record upstream behaviour; each assertion documents
-%% one observed fact that Hellhound's boundary relies on.
+%% pinned Keycloak, through the test transport adapter. Raw oidcc, not
+%% Hellhound: each assertion records one fact about the oracle.
 -module(keycloak_oidcc_probe_test).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -41,7 +40,7 @@ context(Pid) ->
     Ctx.
 
 %% Remove automatic PAR and request objects so the authorization request is a
-%% plain query built from Hellhound's own parameters.
+%% plain query.
 narrow(#oidcc_client_context{provider_configuration = C} = Ctx) ->
     Ctx#oidcc_client_context{
         provider_configuration = C#oidcc_provider_configuration{

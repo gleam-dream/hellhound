@@ -112,7 +112,7 @@ pub fn confidential(settings: Settings) -> Bool {
   }
 }
 
-/// The secret or private JWK text for the backend, or nothing.
+/// The secret or private JWK text, or nothing.
 pub fn credential(settings: Settings) -> Option(String) {
   case settings.authentication {
     NoClientAuthentication -> option.None

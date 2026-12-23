@@ -63,8 +63,7 @@
 //// ```
 ////
 //// The application reads them from the verified identity as in production
-//// (`hellhound.decode_claims`, `hellhound.name`); nothing outside this
-//// provider changes.
+//// (`hellhound.decode_claims`, `hellhound.name`).
 ////
 //// Access tokens reserve other names, so their claims have their own type:
 //// `with_access_token_claims` and `set_access_token_claims` add
@@ -286,7 +285,6 @@ pub type EmailClaims {
 /// Override only email claims for one subject in newly issued ID tokens and
 /// userinfo. Without an override, the provider retains subject-derived email,
 /// verified in ID tokens and no verification claim in userinfo.
-/// Reserved protocol claims, identity constructors and production trust are unchanged.
 pub fn with_email_claims(
   options: ProviderOptions,
   subject: String,
@@ -353,12 +351,9 @@ pub fn extra_claim(
 /// the subject's extra claims. A subject without an entry gets none, so
 /// existing tokens and userinfo are unchanged.
 ///
-/// Only this test provider's issued evidence changes: the client still
-/// verifies every token as in production, and the claims reach the
-/// application only through `hellhound.decode_claims`, the profile accessors
-/// and `hellhound.decode_userinfo`. Verification, token custody,
-/// configuration and the opaque `VerifiedIdentity` are untouched.
-/// Reserved protocol claims, identity constructors and production trust are unchanged.
+/// The client still verifies every token as in production, and the claims
+/// reach the application only through `hellhound.decode_claims`, the profile
+/// accessors and `hellhound.decode_userinfo`.
 pub fn with_extra_claims(
   options: ProviderOptions,
   subject: String,
@@ -638,8 +633,7 @@ pub fn with_port(options: ProviderOptions, port: Int) -> ProviderOptions {
 /// Its key still sits on disk: trust it only on a developer machine, keep
 /// the directory out of version control, and never use this in a deployed
 /// environment. Without this option the provider keeps a fresh in-memory root
-/// per start. Verification, custody and production trust are unchanged: only
-/// a configuration that names this root trusts it.
+/// per start. Only a configuration that names this root trusts it.
 pub fn with_trust_anchor(
   options: ProviderOptions,
   directory: String,
@@ -884,8 +878,7 @@ pub fn set_email_claims(
 }
 
 /// What `with_extra_claims` does, for ID tokens and userinfo reads from now
-/// on. Previously issued tokens and verified identities remain unchanged, and
-/// nothing outside this test provider changes behaviour.
+/// on. Tokens issued before keep their claims.
 pub fn set_extra_claims(
   provider: Provider,
   subject: String,

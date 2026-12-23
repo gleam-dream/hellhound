@@ -1,4 +1,4 @@
-//// Types shared by Hellhound's backends: provider metadata, token responses,
+//// Types shared by the protocol modules: provider metadata, token responses,
 //// introspection results and the closed failure classification, plus claim
 //// helpers over JSON-shaped claim terms.
 

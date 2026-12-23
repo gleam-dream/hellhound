@@ -103,7 +103,7 @@ pub fn a_second_provider_on_the_same_port_is_refused_test() -> Nil {
   let assert Ok(first) = testing.start(options)
   use <- exception.defer(fn() { testing.stop_provider(first) })
   testing.start(options) |> should.equal(Error(testing.PortInUse(port)))
-  // The 0.2.2 entry point keeps its error type.
+  // `start_provider` reports every cause as `ProviderStartFailed`.
   testing.start_provider(options)
   |> should.equal(Error(testing.ProviderStartFailed))
 }

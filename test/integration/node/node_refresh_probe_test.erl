@@ -1,6 +1,6 @@
 %% Actual refresh responses through pinned oidcc 3.9.0, produced by
 %% node-oidc-provider 9.12.2 (scriptable). Raw oidcc, not Hellhound: this records
-%% the backend behaviour Hellhound's refresh adapter must classify.
+%% the oracle's behaviour.
 -module(node_refresh_probe_test).
 
 -include_lib("eunit/include/eunit.hrl").

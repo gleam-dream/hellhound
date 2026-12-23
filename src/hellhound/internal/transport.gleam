@@ -400,8 +400,8 @@ fn from_gun(failure: error.Failure) -> Failure {
     error.Network -> network_class(error.reason(failure), stage)
     error.TooLarge -> limit_class(error.reason(failure))
     // `Kind` also holds the queue-full and closed-client reasons, which are
-    // internal errors here. A pool wait that expires stays a timeout, as it
-    // was while one deadline bounded the wait; that needs the reason.
+    // internal errors here. A pool wait that expires is a timeout, which only
+    // the reason shows.
     error.Unavailable ->
       case error.reason(failure) {
         error.PoolTimeout -> Timeout

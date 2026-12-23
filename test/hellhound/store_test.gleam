@@ -1,6 +1,5 @@
 //// The record store port: the in-memory store meets the contract, a
-//// broken adapter is caught by `testing.check_store`, the login store is
-//// bounded, and a slow store fails one call without leaking its reply.
+//// broken adapter is caught by `testing.check_store`, and a slow store fails one call without leaking its reply.
 
 import exception
 import gleam/erlang/process
