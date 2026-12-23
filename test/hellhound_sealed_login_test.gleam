@@ -166,6 +166,30 @@ pub fn callback_without_its_login_cookie_is_refused_test() {
   support.provider_stop(provider)
 }
 
+/// A login started before a key rotation completes after it.
+pub fn a_login_survives_a_key_rotation_test() {
+  let provider = support.provider_start(support.Standard)
+  let old = faults.sealing_key()
+  let new = faults.sealing_key()
+  let before = start(settings(provider) |> config.with_sealing_key(old))
+  let assert Ok(redirect) =
+    hellhound.begin_login(before, hellhound.default_login())
+  let request = authorize(provider, redirect, "rotated-code")
+  hellhound.stop(before)
+  let without = start(settings(provider) |> config.with_sealing_key(new))
+  assert hellhound.complete_login(without, request)
+    == Error(hellhound.CallbackRejected(hellhound.LoginCookieInvalid))
+  hellhound.stop(without)
+  let after =
+    start(
+      settings(provider)
+      |> config.with_sealing_keys(current: new, previous: [old]),
+    )
+  let assert Ok(_) = hellhound.complete_login(after, request)
+  hellhound.stop(after)
+  support.provider_stop(provider)
+}
+
 /// Two clients sharing one sealing key (for example two tenants of one
 /// application) do not accept each other's logins: the sealed login names
 /// its issuer and client id.

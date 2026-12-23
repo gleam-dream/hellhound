@@ -319,6 +319,12 @@ pub fn a_rotated_sealing_key_keeps_sessions_test() {
   let assert Ok(_) = hellhound.refresh(rotated, session)
   hellhound.stop(rotated)
 
+  // A node that only learned to read the new key opens what it sealed.
+  let learning =
+    started(config.with_sealing_keys(_, current: old, previous: [new]))
+  let assert Ok(_) = hellhound.restore_session(learning, reference)
+  hellhound.stop(learning)
+
   // The refresh sealed the record again, under the current key.
   let after = started(config.with_sealing_key(_, new))
   let assert Ok(_) = hellhound.restore_session(after, reference)

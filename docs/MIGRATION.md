@@ -6,9 +6,9 @@
 
 ## One setting for the sealing keys
 
-**What changed.** `config.with_sealing_keys(current:, previous:)` replaces `config.with_previous_sealing_keys`. `config.with_sealing_key` is unchanged.
+**What changed.** `config.with_sealing_keys(current:, previous:)` replaces `config.with_previous_sealing_keys`. `config.with_sealing_key` still sets one key, and now also clears any previous keys, so do not call it after `with_sealing_keys`.
 
-**Why.** A configuration with previous keys and no current key was accepted and its keys were ignored. The client then sealed login cookies with a random key in memory, so a callback that reached another node, or came after a restart, failed.
+**Why.** Without a custody store, a configuration with previous keys and no current key was accepted and its keys were ignored. The client then sealed login cookies with a random key in memory, so a callback that reached another node, or came after a restart, failed.
 
 **What to do.** Give both kinds of key in one call:
 
@@ -21,6 +21,8 @@ config
 config
 |> config.with_sealing_keys(current: new_key, previous: [old_key])
 ```
+
+When nodes restart one at a time, first give every node `current: old_key, previous: [new_key]`. A node that does not know the new key refuses the sessions and logins that other nodes seal with it.
 
 If your configuration called `with_previous_sealing_keys` alone, those keys had no effect. Choose the current key and pass it as `current`.
 

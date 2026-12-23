@@ -493,8 +493,15 @@ pub fn with_sealing_key(config: Config, key: SealingKey) -> Config {
 }
 
 /// `with_sealing_key` during a rotation. New values are sealed with `current`;
-/// values sealed with a `previous` key are still read. Keep a previous key
-/// for as long as a record or login cookie sealed with it may be used.
+/// values sealed with a `previous` key are only read.
+///
+/// A node must be able to read what the others already seal. When nodes
+/// restart one at a time, rotate in three deployments:
+///
+/// 1. `current: old, previous: [new]`: every node learns to read the new key.
+/// 2. `current: new, previous: [old]`: every node starts sealing with it.
+/// 3. `with_sealing_key(new)`, once no record or login cookie sealed with the
+///    old key may still be used.
 ///
 /// Each call of this function or `with_sealing_key` replaces all the keys.
 pub fn with_sealing_keys(

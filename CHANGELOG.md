@@ -9,7 +9,9 @@ minor version may break compatibility.
 
 - `config.with_sealing_keys(current:, previous:)` replaces
   `config.with_previous_sealing_keys`, so previous keys cannot be given without
-  the key that seals new values. `config.with_sealing_key` is unchanged. See the
+  the key that seals new values. `config.with_sealing_key` now also clears any
+  previous keys. The documentation gives the order for rotating a key while
+  nodes restart one at a time. See the
   [migration guide](docs/MIGRATION.md#one-setting-for-the-sealing-keys).
 
 ### Changed
