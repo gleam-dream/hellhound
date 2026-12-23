@@ -385,7 +385,8 @@ pub fn with_destinations(config: Config, policy: DestinationPolicy) -> Config {
   })
 }
 
-/// Provider requests may reach only these host names (case-insensitive).
+/// Provider requests may reach only these host names (case-insensitive). An
+/// entry that is not a bare host name is refused as `InvalidAllowedHost`.
 pub fn with_allowed_hosts(config: Config, hosts: List(String)) -> Config {
   Settings(..config, allowed_hosts: Some(list.map(hosts, string.lowercase)))
 }
@@ -651,7 +652,7 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
     None -> []
     Some(hosts) ->
       hosts
-      |> list.filter(fn(host) { !valid_host(host) })
+      |> list.filter(fn(host) { !secure.valid_host(host) })
       |> list.map(InvalidAllowedHost)
   }
   case
@@ -772,10 +773,6 @@ fn valid_issuer(issuer: String) -> Bool {
       && !string.contains(issuer, "?")
     _ -> False
   }
-}
-
-fn valid_host(host: String) -> Bool {
-  host != "" && !string.contains(host, "/") && !string.contains(host, ":")
 }
 
 @internal

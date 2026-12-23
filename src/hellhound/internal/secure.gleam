@@ -103,6 +103,22 @@ pub fn https_uri(value: String) -> Bool {
   }
 }
 
+/// A bare host name or address: no scheme, user, port, path, query or fragment.
+pub fn valid_host(host: String) -> Bool {
+  case uri.parse("https://" <> host) {
+    Ok(uri.Uri(
+      host: Some(parsed),
+      userinfo: None,
+      port: None,
+      path: "",
+      query: None,
+      fragment: None,
+      ..,
+    )) -> parsed == host && host != ""
+    _ -> False
+  }
+}
+
 /// Every byte is printable ASCII or above (no control characters).
 pub fn printable(value: String) -> Bool {
   value
