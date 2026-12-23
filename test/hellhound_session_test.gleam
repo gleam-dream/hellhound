@@ -3,6 +3,7 @@
 //// retention, continuity, quarantine and publication recovery; userinfo,
 //// client credentials, introspection and logout.
 
+import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/list
@@ -146,8 +147,8 @@ pub fn refresh_wait_is_bounded_test() {
   })
   process.sleep(100)
   assert hellhound.refresh(client, session)
-    == Error(hellhound.RefreshWaitTimedOut)
-  assert hellhound.session_error_action(hellhound.RefreshWaitTimedOut)
+    == Error(hellhound.RefreshInProgress)
+  assert hellhound.session_error_action(hellhound.RefreshInProgress)
     == hellhound.RetryLater
   let assert Ok(Ok(_)) = process.receive(winner, 5000)
   assert support.token_requests(provider) == 2
@@ -272,13 +273,6 @@ pub fn proven_no_send_releases_the_generation_test() {
   hellhound.stop(client)
 }
 
-fn durable_client(
-  provider: support.Provider,
-) -> #(hellhound.Client, faults.Control) {
-  let #(settings, control) = durable_settings(provider)
-  #(start(settings), control)
-}
-
 fn durable_settings(
   provider: support.Provider,
 ) -> #(config.Config, faults.Control) {
@@ -334,227 +328,6 @@ pub fn a_rotated_sealing_key_keeps_sessions_test() {
   support.provider_stop(provider)
 }
 
-pub fn lost_publication_acknowledgement_recovers_without_provider_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(client, control) = durable_client(provider)
-  let session = logged_in(provider, client)
-  // Writes during the refresh: the reservation, then the publication.
-  faults.lose_ack_of(control, 2)
-  let assert Error(hellhound.RefreshUnconfirmed(recovery) as error) =
-    hellhound.refresh(client, session)
-  assert hellhound.session_error_action(error) == hellhound.Recover
-  let requests = support.token_requests(provider)
-  let assert Ok(recovered) = hellhound.recover_refresh(client, recovery)
-  let assert Ok(again) = hellhound.recover_refresh(client, recovery)
-  assert token(recovered) == token(again)
-  assert support.token_requests(provider) == requests
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// The provider rotated the refresh token and the store then stops acting:
-/// the new tokens exist only in the recovery value. It stays valid through
-/// the outage and past the lease, and custody accepts it afterwards.
-fn publication_outage_recovers(outage: faults.Outage) -> Nil {
-  let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
-  let clock = support.clock_new(base)
-  let #(settings, control) = durable_settings(provider)
-  let client =
-    start(
-      settings
-      |> config.with_request_timeout(duration.milliseconds(500))
-      |> with_clock(clock),
-    )
-  let session = logged_in(provider, client)
-  let assert Ok(before) = hellhound.access_token(client, session)
-  let original = refresh_token_of(provider)
-  // The reservation is written; the store is down when publication starts.
-  faults.outage_after(control, 1, outage)
-  let result = hellhound.refresh(client, session)
-  // The provider answered and rotated, so nothing but recovery is left.
-  assert support.token_requests(provider) == 2
-  assert refresh_token_of(provider) != original
-  let assert Error(hellhound.RefreshUnconfirmed(recovery) as error) = result
-  assert hellhound.session_error_action(error) == hellhound.Recover
-  // Recovering during the outage keeps the tokens too.
-  let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
-    hellhound.recover_refresh(client, recovery)
-  faults.end_outage(control)
-  // Past the lease (request + 2 store timeouts + 1 s).
-  support.clock_set(clock, base + 3)
-  let assert Ok(recovered) = hellhound.recover_refresh(client, recovery)
-  assert token(recovered) != token(before)
-  assert support.token_requests(provider) == 2
-  // The session holds the rotated refresh token: it refreshes again.
-  let assert Ok(next) = hellhound.refresh(client, recovered.session)
-  assert token(next) != token(recovered)
-  assert support.token_requests(provider) == 3
-  // Repeating the recovery publishes nothing: it reads the current tokens.
-  let assert Ok(repeated) = hellhound.recover_refresh(client, recovery)
-  assert token(repeated) == token(next)
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-pub fn a_failed_read_during_publication_recovers_test() {
-  publication_outage_recovers(faults.ReadsFail)
-}
-
-pub fn a_failed_write_during_publication_recovers_test() {
-  publication_outage_recovers(faults.WritesFail)
-}
-
-/// `access_token` reports the unconfirmed publication even while the old
-/// token has not expired: returning that token would drop the new ones.
-pub fn access_token_reports_an_outage_during_publication_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(client, control) = durable_client(provider)
-  let session = logged_in(provider, client)
-  // The next token lives 10 s: usable, and inside the 30 s refresh margin.
-  support.script(
-    provider,
-    support.Refresh(refresh_token_of(provider)),
-    support.TokenIntField("expires_in", 10),
-  )
-  let assert Ok(short) = hellhound.refresh(client, session)
-  faults.outage_after(control, 1, faults.WritesFail)
-  let result = hellhound.access_token(client, short.session)
-  assert support.token_requests(provider) == 3
-  let assert Error(hellhound.RefreshUnconfirmed(recovery)) = result
-  faults.end_outage(control)
-  let assert Ok(recovered) = hellhound.recover_refresh(client, recovery)
-  assert token(recovered) != token(short)
-  assert support.token_requests(provider) == 3
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// Only a store that did not act is recoverable: a session that ended
-/// meanwhile stays ended, and recovery does not bring it back.
-pub fn recovery_does_not_revive_a_logged_out_session_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(client, control) = durable_client(provider)
-  let session = logged_in(provider, client)
-  faults.outage_after(control, 1, faults.ReadsFail)
-  let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
-    hellhound.refresh(client, session)
-  faults.end_outage(control)
-  let assert Ok(_) =
-    hellhound.logout(client, session, hellhound.default_logout())
-  assert hellhound.recover_refresh(client, recovery)
-    == Error(hellhound.SessionNotFound)
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// A session with a 10-minute absolute lifetime, used and then refreshed
-/// after 200 seconds, whose publication met an outage that is over. At
-/// `lifetime_end` its idle period is still running.
-fn unconfirmed_mid_lifetime(
-  run: fn(hellhound.Client, String, hellhound.RefreshRecovery, fn(Int) -> Nil) ->
-    Nil,
-) -> Nil {
-  let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
-  let clock = support.clock_new(base)
-  let #(settings, control) = durable_settings(provider)
-  let client =
-    start(
-      settings
-      |> config.with_session_lifetime(
-        absolute: duration.seconds(lifetime_end),
-        idle: duration.seconds(lifetime_end),
-      )
-      |> with_clock(clock),
-    )
-  let session = logged_in(provider, client)
-  support.clock_set(clock, base + 200)
-  faults.outage_after(control, 2, faults.WritesFail)
-  let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
-    hellhound.refresh(client, session)
-  faults.end_outage(control)
-  run(client, hellhound.session_reference(session), recovery, fn(seconds) {
-    support.clock_set(clock, base + seconds)
-  })
-  assert support.token_requests(provider) == 2
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-const lifetime_end = 600
-
-pub fn recovery_past_the_absolute_lifetime_publishes_nothing_test() {
-  use client, reference, recovery, at <- unconfirmed_mid_lifetime
-  at(lifetime_end)
-  let ended = hellhound.restore_session(client, reference)
-  assert ended == Error(hellhound.SessionNotFound)
-  let recovered = hellhound.recover_refresh(client, recovery)
-  assert recovered == Error(hellhound.SessionNotFound)
-}
-
-/// Recovery works past the lease up to the last second of the lifetime;
-/// repeating it afterwards returns no tokens.
-pub fn repeated_recovery_past_the_absolute_lifetime_returns_nothing_test() {
-  use client, reference, recovery, at <- unconfirmed_mid_lifetime
-  at(lifetime_end - 1)
-  let assert Ok(_) = hellhound.recover_refresh(client, recovery)
-  let assert Ok(_) = hellhound.recover_refresh(client, recovery)
-  at(lifetime_end)
-  let ended = hellhound.restore_session(client, reference)
-  assert ended == Error(hellhound.SessionNotFound)
-  let repeated = hellhound.recover_refresh(client, recovery)
-  assert repeated == Error(hellhound.SessionNotFound)
-}
-
-/// A recovery stays valid however many refreshes follow it: it answers with
-/// the session's current tokens and calls no provider.
-pub fn an_old_recovery_answers_with_the_current_tokens_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(client, control) = durable_client(provider)
-  let session = logged_in(provider, client)
-  faults.lose_ack_of(control, 2)
-  let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
-    hellhound.refresh(client, session)
-  let assert Ok(first) = hellhound.recover_refresh(client, recovery)
-  let last =
-    list.fold(list.repeat(Nil, 9), first, fn(access, _) {
-      let assert Ok(next) = hellhound.refresh(client, access.session)
-      next
-    })
-  let requests = support.token_requests(provider)
-  let assert Ok(recovered) = hellhound.recover_refresh(client, recovery)
-  assert token(recovered) == token(last)
-  assert support.token_requests(provider) == requests
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// Recovery inside the idle period is a use and restarts it. Past the idle
-/// period, recovery returns nothing and revives nothing.
-pub fn recovery_does_not_revive_an_idle_session_test() {
-  use client, reference, recovery, at <- unconfirmed_with_idle_minute
-  at(60)
-  assert hellhound.recover_refresh(client, recovery)
-    == Error(hellhound.SessionNotFound)
-  assert hellhound.restore_session(client, reference)
-    == Error(hellhound.SessionNotFound)
-}
-
-pub fn recovery_restarts_the_idle_period_test() {
-  use client, reference, recovery, at <- unconfirmed_with_idle_minute
-  at(59)
-  let assert Ok(_) = hellhound.recover_refresh(client, recovery)
-  at(118)
-  // Repeating a recovery is not a use.
-  let assert Ok(_) = hellhound.recover_refresh(client, recovery)
-  at(119)
-  assert hellhound.recover_refresh(client, recovery)
-    == Error(hellhound.SessionNotFound)
-  assert hellhound.restore_session(client, reference)
-    == Error(hellhound.SessionNotFound)
-}
-
 /// A refresh is a use when it starts: the provider may answer after the idle
 /// period that was running then.
 pub fn a_refresh_that_outlasts_the_idle_period_succeeds_test() {
@@ -582,38 +355,6 @@ pub fn a_refresh_that_outlasts_the_idle_period_succeeds_test() {
   )
   let assert Ok(_) = hellhound.refresh(client, session)
   assert support.clock_read(clock) == base + 61
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// A session with a 60-second idle limit whose refresh, right after login,
-/// met an outage that is over.
-fn unconfirmed_with_idle_minute(
-  run: fn(hellhound.Client, String, hellhound.RefreshRecovery, fn(Int) -> Nil) ->
-    Nil,
-) -> Nil {
-  let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
-  let clock = support.clock_new(base)
-  let #(settings, control) = durable_settings(provider)
-  let client =
-    start(
-      settings
-      |> config.with_session_lifetime(
-        absolute: duration.hours(1),
-        idle: duration.seconds(60),
-      )
-      |> with_clock(clock),
-    )
-  let session = logged_in(provider, client)
-  faults.outage_after(control, 1, faults.WritesFail)
-  let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
-    hellhound.refresh(client, session)
-  faults.end_outage(control)
-  run(client, hellhound.session_reference(session), recovery, fn(seconds) {
-    support.clock_set(clock, base + seconds)
-  })
-  assert support.token_requests(provider) == 2
   hellhound.stop(client)
   support.provider_stop(provider)
 }
@@ -1006,32 +747,13 @@ pub fn an_expired_refresh_lease_quarantines_the_generation_test() {
   process.kill(dispatcher)
   // Within the lease, another request waits and gives up.
   assert hellhound.refresh(client, session)
-    == Error(hellhound.RefreshWaitTimedOut)
-  // Past the lease (request + 2 store timeouts + 1 s), it is quarantined.
-  support.clock_set(clock, base + 3)
+    == Error(hellhound.RefreshInProgress)
+  // Past its reservation, it is quarantined.
+  support.clock_set(clock, base + 130)
   assert hellhound.refresh(client, session)
     == Error(hellhound.RefreshQuarantined(hellhound.RefresherLost))
   assert hellhound.refresh(client, session)
     == Error(hellhound.RefreshQuarantined(hellhound.RefresherLost))
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// A request may return `RefreshUnconfirmed` and exit; another process
-/// recovers the publication with the value it handed over.
-pub fn publication_recovery_survives_the_dispatcher_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(client, control) = durable_client(provider)
-  let session = logged_in(provider, client)
-  faults.lose_ack_of(control, 2)
-  let handed_over = process.new_subject()
-  process.spawn_unlinked(fn() {
-    let assert Error(hellhound.RefreshUnconfirmed(recovery)) =
-      hellhound.refresh(client, session)
-    process.send(handed_over, recovery)
-  })
-  let assert Ok(recovery) = process.receive(handed_over, 2000)
-  let assert Ok(_) = hellhound.recover_refresh(client, recovery)
   hellhound.stop(client)
   support.provider_stop(provider)
 }
@@ -1067,6 +789,37 @@ pub fn logout_during_a_refused_refresh_ends_the_session_test() {
   hellhound.stop(client)
   support.provider_stop(provider)
 }
+
+/// The refresh process dies while the provider is asked. The request may have
+/// arrived, so nobody says that it was not sent, and nobody sends it again.
+pub fn a_refresh_whose_process_died_is_not_called_unsent_test() {
+  let provider = support.provider_start(support.Standard)
+  let client = start(settings(provider))
+  let session = logged_in(provider, client)
+  let kill = fn() {
+    let assert Ok(supervisor) = process.named(client.names.refresher)
+    list.each(supervised_children(supervisor), fn(child) {
+      process.kill(child.1)
+    })
+  }
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.During(kill, support.Status(503, "temporarily_unavailable")),
+  )
+  assert hellhound.refresh(client, session)
+    == Error(hellhound.RefreshInProgress)
+  assert hellhound.refresh(client, session)
+    == Error(hellhound.RefreshInProgress)
+  assert support.token_requests(provider) == 2
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+@external(erlang, "supervisor", "which_children")
+fn supervised_children(
+  supervisor: process.Pid,
+) -> List(#(Dynamic, process.Pid, Dynamic, Dynamic))
 
 /// The provider refuses the refresh ten seconds before the token expires;
 /// `meanwhile` runs before it answers.
@@ -1133,6 +886,45 @@ pub fn a_session_that_expires_during_a_refused_refresh_gets_no_token_test() {
       Nil
     })
   assert result == Error(hellhound.SessionNotFound)
+}
+
+/// Log out while the provider issues new tokens, and return the tokens that
+/// were revoked once the refresh has ended.
+fn revoked_by_a_logout_during_a_refresh(
+  revocation: hellhound.RevocationPolicy,
+) -> List(String) {
+  let provider = support.provider_start(support.WithRevocation)
+  let client = start(settings(provider))
+  let session = logged_in(provider, client)
+  let logout = fn() {
+    let options =
+      hellhound.LogoutOptions(..hellhound.default_logout(), revocation:)
+    let assert Ok(_) = hellhound.logout(client, session, options)
+    Nil
+  }
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.During(logout, support.Delay(0)),
+  )
+  assert hellhound.refresh(client, session) == Error(hellhound.SessionNotFound)
+  // `stop` waits for the refresh to end.
+  hellhound.stop(client)
+  let revoked = support.revoked_tokens(provider)
+  support.provider_stop(provider)
+  revoked
+}
+
+/// The choice at logout also covers a refresh that is under way.
+pub fn a_logout_that_skips_revocation_covers_a_refresh_under_way_test() {
+  assert revoked_by_a_logout_during_a_refresh(hellhound.SkipRevocation) == []
+}
+
+/// By default the logout revokes the stored token, and the refresh its own.
+pub fn a_logout_revokes_the_tokens_of_a_refresh_under_way_test() {
+  let revoked =
+    revoked_by_a_logout_during_a_refresh(hellhound.RevokeRefreshToken)
+  assert list.length(revoked) == 2
 }
 
 /// An idle session ends in custody: it can no longer be restored, and its

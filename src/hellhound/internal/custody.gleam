@@ -7,17 +7,18 @@
 //// - `install` inserts the record a login command names; resubmitting the
 ////   same command returns the same receipt, and a command older than the
 ////   retention horizon is refused;
-//// - `reserve` marks the session's refresh generation as dispatched by one
-////   caller, with a lease. Only a fresh reservation authorises a provider
-////   call. When the lease expires before settlement the generation is
-////   quarantined (`Orphaned`), never released: the provider may have rotated
-////   the refresh token;
-//// - `settle` records a definite outcome: not sent releases the generation,
-////   rejection revokes refresh, anything uncertain quarantines it;
-//// - `publish` installs refreshed material and advances the revision; a
-////   resubmitted publication returns its receipt;
+//// - `reserve` marks the refresh token as held by one refresh until a time.
+////   Only a reservation authorises a provider call. When the time passes
+////   without a report, the token is never released: the provider may have
+////   replaced it;
+//// - `report` records how that refresh ended, and may be repeated;
+//// - `abandon` gives up a save that was never confirmed;
 //// - `remove` replaces the session with a tombstone kept for the retention
 ////   horizon, so a late install recovery cannot bring it back.
+////
+//// Two facts have two types. `Fresh` is what the provider has issued, and
+//// `SessionToken` is what the store has. Only this module turns the first into
+//// the second, by saving it.
 ////
 //// Lifetimes are wall-clock Unix seconds, because a durable store outlives
 //// any one node's monotonic clock.
@@ -26,12 +27,13 @@ import gleam/bit_array
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/timestamp
 import hellhound/internal/port.{type Port}
+import hellhound/internal/quarantine
+import hellhound/internal/redacted.{type Redacted}
 import hellhound/internal/sealed.{type Keys}
 import hellhound/internal/secure
 import hellhound/store.{type StoreError, Record}
@@ -47,7 +49,7 @@ pub fn transition_store_calls() -> Int {
   attempts * 2
 }
 
-pub type Tokens {
+type Tokens {
   Tokens(
     access_token: String,
     token_type: String,
@@ -56,6 +58,74 @@ pub type Tokens {
     id_token: Option(String),
     scopes: List(String),
   )
+}
+
+/// Tokens the provider has just issued. The store does not have them yet, and
+/// nobody outside this module can open them: `install` and `report` turn them
+/// into a session's tokens by saving them.
+pub opaque type Fresh {
+  Fresh(tokens: Redacted(Tokens))
+}
+
+/// A token for the provider only: to refresh with, or to revoke. It opens as
+/// a part of the request to the provider.
+pub opaque type ForProvider {
+  ForProvider(token: Redacted(String), hint: String)
+}
+
+/// Seal a token answer as it arrives. An empty `scopes` means that the
+/// provider stated none.
+pub fn fresh(
+  access_token access_token: String,
+  token_type token_type: String,
+  expires_at expires_at: Option(Int),
+  refresh_token refresh_token: Option(String),
+  id_token id_token: Option(String),
+  scopes scopes: List(String),
+) -> Fresh {
+  Fresh(
+    redacted.new(Tokens(
+      access_token:,
+      token_type:,
+      expires_at:,
+      refresh_token:,
+      id_token:,
+      scopes:,
+    )),
+  )
+}
+
+fn refresh_token_for_provider(token: String) -> ForProvider {
+  ForProvider(token: redacted.new(token), hint: "refresh_token")
+}
+
+/// The refresh token of an answer, unless it is the one that was sent.
+pub fn new_refresh_token(
+  answered: Option(String),
+  sent sent: ForProvider,
+) -> Option(ForProvider) {
+  case answered {
+    Some(token) ->
+      case token == redacted.reveal(sent.token) {
+        True -> None
+        False -> Some(refresh_token_for_provider(token))
+      }
+    None -> None
+  }
+}
+
+pub fn refresh_form(refresh_token: ForProvider) -> List(#(String, String)) {
+  [
+    #("grant_type", "refresh_token"),
+    #("refresh_token", redacted.reveal(refresh_token.token)),
+  ]
+}
+
+pub fn revocation_form(token: ForProvider) -> List(#(String, String)) {
+  [
+    #("token", redacted.reveal(token.token)),
+    #("token_type_hint", token.hint),
+  ]
 }
 
 /// The verified identity as sealed in custody: the login ID token's issuer,
@@ -69,16 +139,21 @@ pub type Evidence {
 }
 
 pub type RefreshState {
-  Idle
-  Outstanding(dispatch_id: String, command_id: String, lease_until: Int)
-  /// The lease ran out before settlement: quarantined, though the dispatch's
-  /// own publication is still accepted.
-  Orphaned(dispatch_id: String, command_id: String)
-  Quarantined(command_id: String, reason: String)
-  Revoked
+  Ready
+  /// One refresh may be at the provider. Its process has stopped by `until`.
+  Held(dispatch_id: String, until: Int)
+  /// The refresh token must never be sent again.
+  Spent(Why)
 }
 
-pub type Entry {
+pub type Why {
+  /// The provider says the refresh token is no longer valid.
+  Refused
+  /// It may have been used, and no usable answer came back.
+  Uncertain(quarantine.Reason)
+}
+
+type Entry {
   Entry(
     provider: String,
     install: String,
@@ -97,7 +172,9 @@ pub type Entry {
 
 type Stored {
   Live(Entry)
-  Ended(provider: String, install: String)
+  /// `keep_until`: the logout asked to leave the tokens valid. The tombstone
+  /// says so at least until this time, when a refresh under way has ended.
+  Ended(provider: String, install: String, keep_until: Option(Int))
 }
 
 pub type Custody {
@@ -115,18 +192,125 @@ pub type Custody {
   )
 }
 
-pub type Snapshot {
-  Snapshot(reference: String, entry: Entry, version: Int)
+/// A session as the store showed it. It may be of any age, so it gives facts
+/// and no token that a caller could use.
+pub opaque type Alive {
+  Alive(reference: String, entry: Redacted(Entry))
+}
+
+pub fn reference(alive: Alive) -> String {
+  alive.reference
+}
+
+pub fn provider(alive: Alive) -> String {
+  redacted.reveal(alive.entry).provider
+}
+
+pub fn revision(alive: Alive) -> Int {
+  redacted.reveal(alive.entry).revision
+}
+
+/// The identity of the login.
+pub fn identity(alive: Alive) -> Identity {
+  redacted.reveal(alive.entry).identity
+}
+
+/// The claims of the latest ID token, as JSON text.
+pub fn current_claims(alive: Alive) -> Result(String, Nil) {
+  option.to_result(redacted.reveal(alive.entry).tokens.id_token, Nil)
+  |> result.try(payload_text)
+}
+
+/// The claims of a verified ID token exactly as signed.
+pub fn payload_text(id_token: String) -> Result(String, Nil) {
+  case string.split(id_token, ".") {
+    [_, payload, _] ->
+      bit_array.base64_url_decode(payload) |> result.try(bit_array.to_string)
+    _ -> Error(Nil)
+  }
+}
+
+/// What a refresh needs to know of an earlier read. It has no tokens.
+pub type Ticket {
+  Ticket(reference: String, revision: Int)
+}
+
+pub fn ticket(alive: Alive) -> Ticket {
+  Ticket(reference: alive.reference, revision: revision(alive))
+}
+
+/// The session's token. Only `alive_now` makes one, from what a completed read
+/// or write of the store has just shown.
+pub opaque type SessionToken {
+  SessionToken(
+    alive: Alive,
+    access_token: AccessToken,
+    expires_at: Option(Int),
+    scopes: List(String),
+  )
+}
+
+/// `string.inspect` shows no token value.
+pub opaque type AccessToken {
+  AccessToken(reveal: fn() -> String, token_type: String)
+}
+
+fn alive_now(reference: String, entry: Entry) -> SessionToken {
+  let access_token = entry.tokens.access_token
+  SessionToken(
+    alive: Alive(reference:, entry: redacted.new(entry)),
+    access_token: AccessToken(
+      reveal: fn() { access_token },
+      token_type: entry.tokens.token_type,
+    ),
+    expires_at: entry.tokens.expires_at,
+    scopes: entry.tokens.scopes,
+  )
+}
+
+pub fn session(token: SessionToken) -> Alive {
+  token.alive
+}
+
+/// None when the session has no access token.
+pub fn access_token(token: SessionToken) -> Option(AccessToken) {
+  case token.access_token.reveal() {
+    "" -> None
+    _ -> Some(token.access_token)
+  }
+}
+
+pub fn expires_at(token: SessionToken) -> Option(Int) {
+  token.expires_at
+}
+
+pub fn scopes(token: SessionToken) -> List(String) {
+  token.scopes
+}
+
+pub fn reveal(token: AccessToken) -> String {
+  token.reveal()
+}
+
+pub fn token_type(token: AccessToken) -> String {
+  token.token_type
 }
 
 pub type ReadError {
-  /// No live session: unknown, logged out or expired.
-  Missing
-  /// The in-memory store restarted since the reference was issued.
-  Lost
+  /// Known to have ended, or never to have existed.
+  Gone(Gone)
   /// The record did not open: tampered, or sealed with an unknown key.
   Unreadable
   Unavailable
+}
+
+pub type Gone {
+  /// Unknown, logged out or expired.
+  Missing
+  /// Logged out, and the application asked to leave the tokens valid.
+  TokensKept
+  /// The in-memory store restarted since the reference was issued.
+  Lost
 }
 
 // ---------------------------------------------------------------------------
@@ -184,27 +368,87 @@ fn missing(custody: Custody, reference: String) -> ReadError {
   case custody.epoch, string.split_once(reference, ".") {
     Some(epoch), Ok(#(prefix, _)) ->
       case epoch() {
-        Ok(current) if current != prefix -> Lost
-        _ -> Missing
+        Ok(current) if current != prefix -> Gone(Lost)
+        _ -> Gone(Missing)
       }
-    _, _ -> Missing
+    _, _ -> Gone(Missing)
   }
 }
 
 /// The live session for `reference`. A use restarts its idle period; the
 /// write is coalesced (at most once per `granularity` seconds) and its
 /// failure ignored.
-pub fn get(custody: Custody, reference: String) -> Result(Snapshot, ReadError) {
-  let now = custody.clock()
-  case read(custody, reference) {
-    Error(error) -> Error(error)
-    Ok(Some(#(Live(entry), version))) ->
-      case expired(custody, entry, now) {
-        True -> Error(Missing)
-        False -> Ok(touch(custody, reference, entry, version, now))
+pub fn get(custody: Custody, reference: String) -> Result(Alive, ReadError) {
+  read_alive(custody, reference) |> result.map(session)
+}
+
+/// Which token the caller can use.
+pub type Wanted {
+  /// One that is valid for longer than this many seconds.
+  ValidFor(seconds: Int)
+  /// One of a later revision.
+  NewerThan(revision: Int)
+}
+
+pub type Found {
+  Usable(SessionToken)
+  /// The session is alive, and its token is not the one that is wanted.
+  NotUsable(Alive)
+}
+
+/// Read the session and choose in one step, so that a caller holds either a
+/// token or a reason to refresh, and never both.
+pub fn token(
+  custody: Custody,
+  reference: String,
+  wanted: Wanted,
+) -> Result(Found, ReadError) {
+  use token <- result.map(read_alive(custody, reference))
+  let usable = case wanted, token.expires_at {
+    ValidFor(seconds), Some(at) -> at - custody.clock() > seconds
+    ValidFor(_), None -> True
+    NewerThan(known), _ -> revision(token.alive) > known
+  }
+  case usable {
+    True -> Usable(token)
+    False -> NotUsable(token.alive)
+  }
+}
+
+fn read_alive(
+  custody: Custody,
+  reference: String,
+) -> Result(SessionToken, ReadError) {
+  use #(entry, version) <- result.map(live(
+    custody,
+    reference,
+    None,
+    read(custody, reference),
+  ))
+  touch(custody, reference, entry, version, custody.clock())
+}
+
+/// The one rule for a session that can still be used: present, not ended, of
+/// this provider when one is given, and inside its lifetime.
+fn live(
+  custody: Custody,
+  reference: String,
+  provider: Option(String),
+  found: Result(Option(#(Stored, Int)), ReadError),
+) -> Result(#(Entry, Int), ReadError) {
+  use found <- result.try(found)
+  case found {
+    None -> Error(missing(custody, reference))
+    Some(#(Ended(keep_until: Some(_), ..), _)) -> Error(Gone(TokensKept))
+    Some(#(Ended(keep_until: None, ..), _)) -> Error(Gone(Missing))
+    Some(#(Live(entry), version)) ->
+      case
+        expired(custody, entry, custody.clock())
+        || option.unwrap(provider, entry.provider) != entry.provider
+      {
+        True -> Error(Gone(Missing))
+        False -> Ok(#(entry, version))
       }
-    Ok(Some(#(Ended(..), _))) -> Error(Missing)
-    Ok(None) -> Error(missing(custody, reference))
   }
 }
 
@@ -214,16 +458,15 @@ fn touch(
   entry: Entry,
   version: Int,
   now: Int,
-) -> Snapshot {
+) -> SessionToken {
   let granularity = int.clamp(custody.idle / 10, 1, 60)
   case now - entry.last_used_at >= granularity {
-    False -> Snapshot(reference:, entry:, version:)
+    False -> alive_now(reference, entry)
     True -> {
       let touched = Entry(..entry, last_used_at: now)
       case write(custody, reference, Live(touched), version) {
-        Ok(store.Written) ->
-          Snapshot(reference:, entry: touched, version: version + 1)
-        _ -> Snapshot(reference:, entry:, version:)
+        Ok(store.Written) -> alive_now(reference, touched)
+        _ -> alive_now(reference, entry)
       }
     }
   }
@@ -238,7 +481,8 @@ fn write(
   let next = version + 1
   let expires_at = case stored {
     Live(entry) -> record_expiry(custody, entry)
-    Ended(..) -> custody.clock() + custody.retention
+    Ended(keep_until:, ..) ->
+      int.max(custody.clock() + custody.retention, option.unwrap(keep_until, 0))
   }
   port.put(
     custody.port,
@@ -252,51 +496,57 @@ fn write(
   )
 }
 
-/// Apply `step` to the current record with compare-and-set, retrying on a
+/// Apply `step` to the live session with compare-and-set, retrying on a
 /// conflicting write.
 fn transition(
   custody: Custody,
   reference: String,
+  provider: String,
   remaining: Int,
-  conflict: a,
   failure: fn(ReadError) -> a,
-  unknown: a,
-  step: fn(Option(Stored), Int) -> Step(a),
+  step: fn(Entry, Int) -> Step(a),
 ) -> a {
-  case read(custody, reference) {
+  case live(custody, reference, Some(provider), read(custody, reference)) {
     Error(error) -> failure(error)
-    Ok(found) -> {
-      let #(current, version) = case found {
-        Some(#(stored, version)) -> #(Some(stored), version)
-        None -> #(None, 0)
+    Ok(#(entry, version)) -> {
+      let commit = fn(stored, answer: fn() -> a, unknown) {
+        case write(custody, reference, stored, version) {
+          Ok(store.Written) -> answer()
+          Ok(store.VersionConflict) if remaining > 1 ->
+            transition(
+              custody,
+              reference,
+              provider,
+              remaining - 1,
+              failure,
+              step,
+            )
+          Ok(store.VersionConflict) | Error(store.StoreUnavailable) ->
+            failure(Unavailable)
+          Error(_) -> unknown
+        }
       }
-      case step(current, version) {
-        Done(answer) -> answer
-        Write(stored, answer) ->
-          case write(custody, reference, stored, version) {
-            Ok(store.Written) -> answer
-            Ok(store.VersionConflict) if remaining > 1 ->
-              transition(
-                custody,
-                reference,
-                remaining - 1,
-                conflict,
-                failure,
-                unknown,
-                step,
-              )
-            Ok(store.VersionConflict) -> conflict
-            Error(store.StoreUnavailable) -> failure(Unavailable)
-            Error(_) -> unknown
-          }
+      case step(entry, version) {
+        Unchanged(answer) -> answer(alive_now(reference, entry))
+        Save(entry:, answer:, unknown:) ->
+          commit(
+            Live(entry),
+            fn() { answer(alive_now(reference, entry)) },
+            unknown,
+          )
+        End(tombstone:, answer:, unknown:) ->
+          commit(tombstone, fn() { answer }, unknown)
       }
     }
   }
 }
 
+/// `answer` gets the session's token only after the read or the write is
+/// complete. `unknown`: the answer when the store may or may not have written.
 type Step(a) {
-  Write(Stored, a)
-  Done(a)
+  Unchanged(answer: fn(SessionToken) -> a)
+  Save(entry: Entry, answer: fn(SessionToken) -> a, unknown: a)
+  End(tombstone: Stored, answer: a, unknown: a)
 }
 
 // ---------------------------------------------------------------------------
@@ -311,7 +561,9 @@ pub type Install {
     provider: String,
     identity: Identity,
     evidence: Evidence,
-    tokens: Tokens,
+    tokens: Fresh,
+    /// The scopes when the answer stated none.
+    requested_scopes: List(String),
   )
 }
 
@@ -331,15 +583,19 @@ pub fn install(custody: Custody, command: Install) -> InstallReply {
   case now - command.issued_at > custody.retention {
     True -> InstallExpired
     False -> {
+      let tokens = redacted.reveal(command.tokens.tokens)
       let entry =
         Entry(
           provider: command.provider,
           install: command.command_id,
           identity: command.identity,
           evidence: command.evidence,
-          tokens: command.tokens,
+          tokens: Tokens(..tokens, scopes: case tokens.scopes {
+            [] -> command.requested_scopes
+            stated -> stated
+          }),
           revision: 1,
-          refresh: Idle,
+          refresh: Ready,
           created_at: command.issued_at,
           last_used_at: now,
           publications: [],
@@ -374,287 +630,267 @@ pub fn install(custody: Custody, command: Install) -> InstallReply {
 pub type Dispatch {
   Dispatch(
     reference: String,
+    provider: String,
     dispatch_id: String,
-    command_id: String,
+    /// The record's version and the tokens' revision when it was reserved.
+    version: Int,
     revision: Int,
-    refresh_token: String,
+    refresh_token: ForProvider,
     identity: Identity,
     evidence: Evidence,
     scopes: List(String),
   )
 }
 
-pub type Reservation {
-  Reserved(Dispatch)
-  /// Another caller holds a live reservation.
+/// Why no refresh can start.
+pub type NotFree {
+  /// Another refresh is under way.
   Busy
-  /// The session's revision moved past the caller's: the current snapshot.
-  Stale(Snapshot)
-  ReservationQuarantined(reason: String)
-  ReservationRevoked
-  /// The session has no refresh token: the current snapshot.
-  NoRefreshToken(Snapshot)
-  ReservationFailed(ReadError)
-  /// The store may or may not have recorded the reservation.
-  ReservationUnknown
+  /// The holder has stopped without a recorded outcome.
+  HolderStopped
+  RefreshTokenSpent(Why)
+  /// The session was refreshed since the caller's revision: its token now.
+  Stale(SessionToken)
+  NoRefreshToken
 }
 
-const orphaned_reason = "refresher_lost"
+pub type Reservation {
+  Reserved(Dispatch)
+  /// The store may or may not hold the reservation. Nothing was sent.
+  ReservationUnknown(Dispatch)
+  NotFree(NotFree)
+  ReservationFailed(ReadError)
+}
 
-pub fn reserve(
-  custody: Custody,
-  reference: String,
-  provider: String,
-  revision: Int,
-  command_id: String,
-  lease_seconds: Int,
-) -> Reservation {
-  let now = custody.clock()
-  use current, version <- transition(
-    custody,
-    reference,
-    attempts,
-    ReservationUnknown,
-    ReservationFailed,
-    ReservationUnknown,
+// How far the clocks of two nodes may differ, and one second because the
+// clock counts whole seconds.
+const margin_seconds = 6
+
+/// How long one refresh may keep its reservation. The stored end and the end
+/// of its process both come from this value: the process ends `margin_seconds`
+/// before `until`, so a node whose clock runs up to 5 s ahead is right when it
+/// says that the holder has stopped.
+pub opaque type Hold {
+  Hold(until: Int, stop_at: Int)
+}
+
+/// A hold that gives its process `work_ms` from now.
+pub fn hold(custody: Custody, work_ms: Int) -> Hold {
+  let seconds = { work_ms + 999 } / 1000
+  Hold(
+    until: custody.clock() + seconds + margin_seconds,
+    stop_at: secure.monotonic_ms() + seconds * 1000,
   )
-  case current {
-    None -> Done(ReservationFailed(missing(custody, reference)))
-    Some(Ended(..)) -> Done(ReservationFailed(Missing))
-    Some(Live(entry)) ->
-      case entry.provider == provider, expired(custody, entry, now) {
-        False, _ -> Done(ReservationFailed(Missing))
-        _, True -> Done(ReservationFailed(Missing))
-        True, False -> {
-          let snapshot = Snapshot(reference:, entry:, version:)
-          case entry.refresh {
-            Outstanding(dispatch_id:, command_id: held, lease_until:)
-              if now >= lease_until
-            ->
-              Write(
-                Live(
-                  Entry(
-                    ..entry,
-                    refresh: Orphaned(dispatch_id:, command_id: held),
-                  ),
-                ),
-                ReservationQuarantined(orphaned_reason),
-              )
-            Outstanding(..) -> Done(Busy)
-            Orphaned(..) -> Done(ReservationQuarantined(orphaned_reason))
-            Quarantined(reason:, ..) -> Done(ReservationQuarantined(reason))
-            Revoked -> Done(ReservationRevoked)
-            Idle if entry.revision != revision -> Done(Stale(snapshot))
-            Idle ->
-              case entry.tokens.refresh_token {
-                None -> Done(NoRefreshToken(snapshot))
-                Some(refresh_token) -> {
-                  let dispatch_id = secure.random_token(18)
-                  Write(
-                    Live(
-                      Entry(
-                        ..entry,
-                        refresh: Outstanding(
-                          dispatch_id:,
-                          command_id:,
-                          lease_until: now + lease_seconds,
-                        ),
-                      ),
-                    ),
-                    Reserved(Dispatch(
-                      reference:,
-                      dispatch_id:,
-                      command_id:,
-                      revision: entry.revision,
-                      refresh_token:,
-                      identity: entry.identity,
-                      evidence: entry.evidence,
-                      scopes: entry.tokens.scopes,
-                    )),
-                  )
-                }
-              }
-          }
-        }
-      }
+}
+
+/// How long the process may still run. The wall clock counts too: it goes on
+/// while the machine sleeps.
+pub fn left_ms(custody: Custody, hold: Hold) -> Int {
+  int.min(
+    hold.stop_at - secure.monotonic_ms(),
+    { hold.until - margin_seconds - custody.clock() } * 1000,
+  )
+}
+
+/// Whether a refresh of this session could start when it was read.
+pub fn free(custody: Custody, alive: Alive) -> Result(Nil, NotFree) {
+  refresh_token(custody, redacted.reveal(alive.entry)) |> result.replace(Nil)
+}
+
+fn refresh_token(custody: Custody, entry: Entry) -> Result(String, NotFree) {
+  case entry.refresh, entry.tokens.refresh_token {
+    Held(until:, ..), _ ->
+      Error(case custody.clock() >= until {
+        True -> HolderStopped
+        False -> Busy
+      })
+    Spent(why), _ -> Error(RefreshTokenSpent(why))
+    Ready, None -> Error(NoRefreshToken)
+    Ready, Some(refresh_token) -> Ok(refresh_token)
   }
 }
 
-pub type Settlement {
-  SettleNotSent
-  SettleRejected
-  SettleQuarantine(reason: String)
-}
-
-/// Record a dispatch's definite outcome. `False` when the store did not
-/// confirm it, or the dispatch no longer holds the reservation.
-pub fn settle(
+pub fn reserve(
   custody: Custody,
-  reference: String,
-  dispatch_id: String,
-  settlement: Settlement,
-) -> Bool {
-  use current, _ <- transition(
+  ticket: Ticket,
+  provider: String,
+  hold: Hold,
+) -> Reservation {
+  let Ticket(reference:, revision:) = ticket
+  use entry, version <- transition(
     custody,
     reference,
+    provider,
     attempts,
-    False,
-    fn(_) { False },
-    False,
+    ReservationFailed,
   )
-  case current {
-    Some(Live(
-      Entry(refresh: Outstanding(dispatch_id: id, command_id:, ..), ..) as entry,
-    ))
-      if id == dispatch_id
-    ->
-      Write(
-        Live(
-          Entry(..entry, refresh: case settlement {
-            SettleNotSent -> Idle
-            SettleRejected -> Revoked
-            SettleQuarantine(reason) -> Quarantined(command_id:, reason:)
-          }),
-        ),
-        True,
+  case refresh_token(custody, entry) {
+    _ if entry.revision != revision ->
+      Unchanged(fn(token) { NotFree(Stale(token)) })
+    Error(reason) -> Unchanged(fn(_) { NotFree(reason) })
+    Ok(refresh_token) -> {
+      let dispatch =
+        Dispatch(
+          reference:,
+          provider:,
+          dispatch_id: secure.random_token(18),
+          version:,
+          revision: entry.revision,
+          refresh_token: refresh_token_for_provider(refresh_token),
+          identity: entry.identity,
+          evidence: entry.evidence,
+          scopes: entry.tokens.scopes,
+        )
+      let held = Held(dispatch_id: dispatch.dispatch_id, until: hold.until)
+      Save(
+        Entry(..entry, refresh: held),
+        answer: fn(_) { Reserved(dispatch) },
+        unknown: ReservationUnknown(dispatch),
       )
-    // The lease ran out first: the generation stays quarantined, except that
-    // a rejection is recorded as a revocation.
-    Some(Live(Entry(refresh: Orphaned(dispatch_id: id, ..), ..) as entry))
-      if id == dispatch_id
-    ->
-      case settlement {
-        SettleRejected -> Write(Live(Entry(..entry, refresh: Revoked)), True)
-        _ -> Done(False)
-      }
-    _ -> Done(False)
+    }
   }
 }
 
 // ---------------------------------------------------------------------------
-// Publication
+// Report
 
-pub type Replace(a) {
-  Retain
-  ReplaceWith(a)
+/// How the one provider call of a dispatch ended.
+pub type Outcome(tokens, unused) {
+  Refreshed(tokens)
+  /// The refresh token was not used: not sent, or refused before the grant.
+  NotUsed(unused)
+  Unusable(Why)
 }
 
-pub type Update {
-  Update(
-    access_token: String,
-    token_type: String,
-    expires_at: Option(Int),
-    refresh_token: Replace(String),
-    id_token: Replace(String),
-    scopes: Replace(List(String)),
-  )
+pub type Reported {
+  /// The store holds the outcome. The session's token as it is now.
+  Recorded(SessionToken)
+  /// The session is known to have ended.
+  SessionOver(Gone)
+  /// The store is silent, or the record does not open. Report again.
+  Unconfirmed
 }
 
-pub type Publish {
-  Publish(
-    reference: String,
-    provider: String,
-    dispatch_id: String,
-    command_id: String,
-    /// The revision the dispatch reserved.
-    revision: Int,
-    update: Update,
-  )
-}
-
-pub type PublishReply {
-  Published(Snapshot)
-  PublishRejected
-  PublishFailed(ReadError)
-  PublishUnknown
-}
-
-/// Apply a publication, or return the receipt of an earlier identical one.
-/// Neither happens once the session has expired. Only the reservation's
-/// holder can publish its generation, so a revision past the reserved one is
-/// the receipt.
-pub fn publish(custody: Custody, command: Publish) -> PublishReply {
-  let reference = command.reference
-  use current, version <- transition(
+/// Record how a dispatch ended. Repeating a report is safe.
+pub fn report(
+  custody: Custody,
+  dispatch: Dispatch,
+  outcome: Outcome(Fresh, unused),
+) -> Reported {
+  let reference = dispatch.reference
+  use entry, version <- transition(
     custody,
     reference,
+    dispatch.provider,
     attempts,
-    PublishUnknown,
-    PublishFailed,
-    PublishUnknown,
-  )
-  let now = custody.clock()
-  case current {
-    None -> Done(PublishFailed(missing(custody, reference)))
-    Some(Ended(..)) -> Done(PublishFailed(Missing))
-    Some(Live(entry)) if entry.provider != command.provider ->
-      Done(PublishFailed(Missing))
-    Some(Live(entry)) ->
-      case expired(custody, entry, now), entry.revision > command.revision {
-        True, _ -> Done(PublishFailed(Missing))
-        // Already published: the current snapshot is the receipt.
-        False, True -> Done(Published(Snapshot(reference:, entry:, version:)))
-        False, False ->
-          case entry.refresh {
-            Outstanding(dispatch_id: id, ..)
-              | Orphaned(dispatch_id: id, ..)
-              if id == command.dispatch_id
-            -> {
-              let update = command.update
-              let tokens =
-                Tokens(
-                  access_token: update.access_token,
-                  token_type: update.token_type,
-                  expires_at: update.expires_at,
-                  refresh_token: case update.refresh_token {
-                    Retain -> entry.tokens.refresh_token
-                    ReplaceWith(token) -> Some(token)
-                  },
-                  id_token: case update.id_token {
-                    Retain -> entry.tokens.id_token
-                    ReplaceWith(token) -> Some(token)
-                  },
-                  scopes: case update.scopes {
-                    Retain -> entry.tokens.scopes
-                    ReplaceWith(scopes) -> scopes
-                  },
-                )
-              let revision = entry.revision + 1
-              let published =
-                Entry(
-                  ..entry,
-                  tokens:,
-                  revision:,
-                  refresh: Idle,
-                  last_used_at: now,
-                  publications: list.take(
-                    [#(command.command_id, revision), ..entry.publications],
-                    8,
-                  ),
-                )
-              Write(
-                Live(published),
-                Published(Snapshot(
-                  reference:,
-                  entry: published,
-                  version: version + 1,
-                )),
-              )
-            }
-            _ -> Done(PublishRejected)
-          }
+    fn(error) {
+      case error {
+        Gone(gone) -> SessionOver(gone)
+        Unreadable | Unavailable -> Unconfirmed
       }
+    },
+  )
+  let record = fn(entry) { Save(entry, answer: Recorded, unknown: Unconfirmed) }
+  let held = case entry.refresh {
+    Held(dispatch_id:, ..) -> dispatch_id == dispatch.dispatch_id
+    _ -> False
   }
+  case outcome {
+    // The stored tokens are still the ones this dispatch replaced.
+    Refreshed(fresh) if entry.revision == dispatch.revision ->
+      record(
+        Entry(
+          ..entry,
+          tokens: updated(entry.tokens, redacted.reveal(fresh.tokens)),
+          revision: entry.revision + 1,
+          refresh: Ready,
+          last_used_at: custody.clock(),
+        ),
+      )
+    // At the reserved version the reservation is not in the store yet. This
+    // write makes a late one conflict.
+    NotUsed(_) if held || version == dispatch.version ->
+      record(Entry(..entry, refresh: Ready))
+    Unusable(why) if held -> record(Entry(..entry, refresh: Spent(why)))
+    // An earlier report of this dispatch was recorded without an answer.
+    _ -> Unchanged(Recorded)
+  }
+}
+
+/// What became of tokens whose save was never confirmed.
+pub type Abandoned {
+  /// The save had landed. The tokens are in use.
+  WasSaved
+  /// They are not in the store, and no late save can put them there.
+  NotSaved
+  /// The session has ended, so they are not in the store.
+  SessionEnded(Gone)
+  /// The store is silent.
+  SaveUnknown
+}
+
+/// Stop trying to save. This is a write and not only a read: it takes the
+/// version that a save still on its way would need. When the provider sent no
+/// new refresh token, the stored one stays in use (RFC 6749 §6).
+pub fn abandon(
+  custody: Custody,
+  dispatch: Dispatch,
+  new_refresh_token: Option(ForProvider),
+) -> Abandoned {
+  use entry, _ <- transition(
+    custody,
+    dispatch.reference,
+    dispatch.provider,
+    attempts,
+    fn(error) {
+      case error {
+        Gone(gone) -> SessionEnded(gone)
+        Unreadable | Unavailable -> SaveUnknown
+      }
+    },
+  )
+  case entry.revision == dispatch.revision {
+    False -> Unchanged(fn(_) { WasSaved })
+    True ->
+      Save(
+        Entry(..entry, refresh: case new_refresh_token {
+          Some(_) -> Spent(Uncertain(quarantine.lost()))
+          None -> Ready
+        }),
+        answer: fn(_) { NotSaved },
+        unknown: SaveUnknown,
+      )
+  }
+}
+
+/// What the answer does not state stays as it was.
+fn updated(stored: Tokens, fresh: Tokens) -> Tokens {
+  Tokens(
+    ..fresh,
+    refresh_token: option.or(fresh.refresh_token, stored.refresh_token),
+    id_token: option.or(fresh.id_token, stored.id_token),
+    scopes: case fresh.scopes {
+      [] -> stored.scopes
+      stated -> stated
+    },
+  )
 }
 
 // ---------------------------------------------------------------------------
 // Removal
 
 pub type Removal {
-  Removed(Snapshot)
+  /// `id_token` is the hint for the provider's logout. `revocable` is the
+  /// refresh token, or the access token when there is no refresh token.
+  Removed(id_token: Option(String), revocable: Option(ForProvider))
   RemovalMissing
-  RemovalForeign
   RemovalFailed
+}
+
+/// What a refresh under way does with the tokens it still brings.
+pub type LateTokens {
+  RevokeLateTokens
+  KeepLateTokens
 }
 
 /// End a session by reference, whatever its revision, leaving a tombstone.
@@ -662,34 +898,30 @@ pub fn remove(
   custody: Custody,
   reference: String,
   provider: String,
+  late: LateTokens,
 ) -> Removal {
-  let now = custody.clock()
-  use current, version <- transition(
-    custody,
-    reference,
-    attempts,
-    RemovalFailed,
-    fn(error) {
-      case error {
-        Missing | Lost -> RemovalMissing
-        _ -> RemovalFailed
-      }
-    },
-    RemovalFailed,
-  )
-  case current {
-    None | Some(Ended(..)) -> Done(RemovalMissing)
-    Some(Live(entry)) if entry.provider != provider -> Done(RemovalForeign)
-    Some(Live(entry)) ->
-      case expired(custody, entry, now) {
-        True -> Done(RemovalMissing)
-        False ->
-          Write(
-            Ended(provider: entry.provider, install: entry.install),
-            Removed(Snapshot(reference:, entry:, version:)),
-          )
-      }
+  use entry, _ <- transition(custody, reference, provider, attempts, fn(error) {
+    case error {
+      Gone(_) -> RemovalMissing
+      _ -> RemovalFailed
+    }
+  })
+  let keep_until = case late, entry.refresh {
+    RevokeLateTokens, _ -> None
+    KeepLateTokens, Held(until:, ..) -> Some(until)
+    KeepLateTokens, _ -> Some(0)
   }
+  let revocable = case entry.tokens.refresh_token, entry.tokens.access_token {
+    Some(token), _ -> Some(refresh_token_for_provider(token))
+    None, "" -> None
+    None, token ->
+      Some(ForProvider(token: redacted.new(token), hint: "access_token"))
+  }
+  End(
+    Ended(provider: entry.provider, install: entry.install, keep_until:),
+    answer: Removed(id_token: entry.tokens.id_token, revocable:),
+    unknown: RemovalFailed,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -729,11 +961,12 @@ fn open(
 
 fn encode(stored: Stored) -> json.Json {
   case stored {
-    Ended(provider:, install:) ->
+    Ended(provider:, install:, keep_until:) ->
       json.object([
         #("ended", json.bool(True)),
         #("provider", json.string(provider)),
         #("install", json.string(install)),
+        #("keep_until", json.nullable(keep_until, json.int)),
       ])
     Live(entry) ->
       json.object([
@@ -769,27 +1002,22 @@ fn encode(stored: Stored) -> json.Json {
 
 fn encode_refresh(state: RefreshState) -> json.Json {
   case state {
-    Idle -> json.object([#("state", json.string("idle"))])
-    Outstanding(dispatch_id:, command_id:, lease_until:) ->
+    Ready -> json.object([#("state", json.string("idle"))])
+    // 0.5 nodes on the same store require `command` and do not compare it.
+    Held(dispatch_id:, until:) ->
       json.object([
         #("state", json.string("outstanding")),
         #("dispatch", json.string(dispatch_id)),
-        #("command", json.string(command_id)),
-        #("lease_until", json.int(lease_until)),
+        #("command", json.string(dispatch_id)),
+        #("lease_until", json.int(until)),
       ])
-    Orphaned(dispatch_id:, command_id:) ->
-      json.object([
-        #("state", json.string("orphaned")),
-        #("dispatch", json.string(dispatch_id)),
-        #("command", json.string(command_id)),
-      ])
-    Quarantined(command_id:, reason:) ->
+    Spent(Uncertain(reason)) ->
       json.object([
         #("state", json.string("quarantined")),
-        #("command", json.string(command_id)),
-        #("reason", json.string(reason)),
+        #("command", json.string("")),
+        #("reason", json.string(quarantine.name(reason))),
       ])
-    Revoked -> json.object([#("state", json.string("revoked"))])
+    Spent(Refused) -> json.object([#("state", json.string("revoked"))])
   }
 }
 
@@ -798,7 +1026,13 @@ fn stored_decoder() -> decode.Decoder(Stored) {
     use _ <- decode.field("ended", decode.bool)
     use provider <- decode.field("provider", decode.string)
     use install <- decode.field("install", decode.string)
-    decode.success(Ended(provider:, install:))
+    // 0.5 nodes do not write it, and ignore it.
+    use keep_until <- decode.optional_field(
+      "keep_until",
+      None,
+      decode.optional(decode.int),
+    )
+    decode.success(Ended(provider:, install:, keep_until:))
   }
   let live = {
     use provider <- decode.field("provider", decode.string)
@@ -857,24 +1091,22 @@ fn stored_decoder() -> decode.Decoder(Stored) {
 fn refresh_decoder() -> decode.Decoder(RefreshState) {
   use state <- decode.field("state", decode.string)
   case state {
-    "idle" -> decode.success(Idle)
-    "revoked" -> decode.success(Revoked)
+    "idle" -> decode.success(Ready)
+    "revoked" -> decode.success(Spent(Refused))
     "outstanding" -> {
       use dispatch_id <- decode.field("dispatch", decode.string)
-      use command_id <- decode.field("command", decode.string)
-      use lease_until <- decode.field("lease_until", decode.int)
-      decode.success(Outstanding(dispatch_id:, command_id:, lease_until:))
+      use until <- decode.field("lease_until", decode.int)
+      decode.success(Held(dispatch_id:, until:))
     }
+    // Written by 0.5 nodes when a lease has run out.
     "orphaned" -> {
       use dispatch_id <- decode.field("dispatch", decode.string)
-      use command_id <- decode.field("command", decode.string)
-      decode.success(Orphaned(dispatch_id:, command_id:))
+      decode.success(Held(dispatch_id:, until: 0))
     }
     "quarantined" -> {
-      use command_id <- decode.field("command", decode.string)
       use reason <- decode.field("reason", decode.string)
-      decode.success(Quarantined(command_id:, reason:))
+      decode.success(Spent(Uncertain(quarantine.reason(reason))))
     }
-    _ -> decode.failure(Idle, "refresh state")
+    _ -> decode.failure(Ready, "refresh state")
   }
 }

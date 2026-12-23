@@ -107,6 +107,7 @@ overrides(insecure_end_session) ->
     #{<<"end_session_endpoint">> => fun(V) -> binary:replace(V, <<"https:">>, <<"http:">>) end};
 overrides(unadvertised_pkce) -> #{<<"code_challenge_methods_supported">> => delete};
 overrides(requires_par) -> #{<<"require_pushed_authorization_requests">> => true, <<"pushed_authorization_request_endpoint">> => <<"https://localhost:1/par">>};
+overrides(with_revocation) -> #{<<"revocation_endpoint">> => fun(V) -> V end};
 overrides(no_end_session) -> #{<<"end_session_endpoint">> => delete};
 overrides(incompatible_throughout) ->
     Insecure = fun(V) -> binary:replace(V, <<"https:">>, <<"http:">>) end,

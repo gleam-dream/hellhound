@@ -10,9 +10,9 @@ import gleam/string
 import gleam/time/duration
 import hellhound
 import hellhound/config
-import hellhound/internal/custody
 import hellhound/internal/login
 import hellhound_login_test.{callback, param, start}
+import hellhound_stored_tokens
 import hellhound_test_support as support
 
 /// Capture while the function runs; the capture ends with it, even when an
@@ -122,10 +122,9 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
   let assert Ok(access) = hellhound.access_token(client, session)
   let access = access.token
   let issued_refresh_tokens = support.refresh_tokens(provider)
-  let assert Ok(snapshot) =
-    custody.get(client.custody, hellhound.session_reference(session))
-  let assert Some(refresh_token) = snapshot.entry.tokens.refresh_token
-  let assert Some(id_token) = snapshot.entry.tokens.id_token
+  let stored = hellhound_stored_tokens.of(client, session)
+  let assert Some(refresh_token) = stored.refresh_token
+  let assert Some(id_token) = stored.id_token
   support.script(
     provider,
     support.Refresh(refresh_token),

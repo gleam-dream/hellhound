@@ -462,7 +462,7 @@ pub fn with_refresh_margin(config: Config, margin: Duration) -> Config {
 }
 
 /// How long a request waits for another request's refresh of the same
-/// session before answering `RefreshWaitTimedOut`. Between 0 and 1 minute;
+/// session before answering `RefreshInProgress`. Between 0 and 1 minute;
 /// default 5 s.
 pub fn with_refresh_wait(config: Config, wait: Duration) -> Config {
   Settings(..config, refresh_wait_ms: duration.to_milliseconds(wait))
