@@ -94,6 +94,19 @@ overrides(insecure_end_session) ->
 overrides(unadvertised_pkce) -> #{<<"code_challenge_methods_supported">> => delete};
 overrides(requires_par) -> #{<<"require_pushed_authorization_requests">> => true, <<"pushed_authorization_request_endpoint">> => <<"https://localhost:1/par">>};
 overrides(no_end_session) -> #{<<"end_session_endpoint">> => delete};
+overrides(incompatible_throughout) ->
+    Insecure = fun(V) -> binary:replace(V, <<"https:">>, <<"http:">>) end,
+    #{<<"code_challenge_methods_supported">> => [],
+      <<"grant_types_supported">> => [<<"client_credentials">>],
+      <<"response_modes_supported">> => [<<"fragment">>],
+      <<"token_endpoint_auth_methods_supported">> => [<<"none">>],
+      <<"id_token_signing_alg_values_supported">> => [<<"HS256">>],
+      <<"token_endpoint_auth_signing_alg_values_supported">> => [<<"ES512">>],
+      <<"require_pushed_authorization_requests">> => true,
+      <<"require_signed_request_object">> => true,
+      <<"authorization_endpoint">> => Insecure,
+      <<"end_session_endpoint">> => Insecure,
+      <<"token_endpoint">> => delete};
 overrides(wrong_issuer) -> #{<<"issuer">> => <<"https://evil.example">>};
 overrides(no_iss_parameter) -> #{<<"authorization_response_iss_parameter_supported">> => false};
 overrides(no_form_post) -> #{<<"response_modes_supported">> => [<<"query">>]};

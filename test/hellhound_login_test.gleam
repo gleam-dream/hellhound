@@ -556,6 +556,38 @@ pub fn incompatible_providers_are_rejected_at_startup_test() {
   })
 }
 
+/// Every incompatibility at once, in the order they are reported.
+pub fn provider_problems_are_reported_in_order_test() {
+  let provider = support.provider_start(support.IncompatibleThroughout)
+  let secret = config.secret(string.repeat("s", 32))
+  let incompatible =
+    config.new(
+      issuer: support.provider_issuer(provider),
+      client_id: "hellhound-rp",
+      redirect_uri: "https://app.example/callback",
+      authentication: config.ClientSecretJwt(secret),
+    )
+    |> config.with_trust(config.TrustAnchorsPem(support.ca_pem()))
+    |> config.with_destinations(config.AllowLoopbackForTesting)
+  assert start_result(incompatible)
+    == Error(
+      hellhound.ProviderIncompatible([
+        hellhound.NoS256,
+        hellhound.AuthorizationCodeGrantUnsupported,
+        hellhound.ResponseModeUnsupported,
+        hellhound.AuthenticationMethodUnsupported,
+        hellhound.NoCommonSigningAlgorithm,
+        hellhound.NoCommonAssertionAlgorithm,
+        hellhound.RequiresPushedAuthorization,
+        hellhound.RequiresRequestObjects,
+        hellhound.InsecureAuthorizationEndpoint,
+        hellhound.InsecureEndSessionEndpoint,
+        hellhound.MissingTokenEndpoint,
+      ]),
+    )
+  support.provider_stop(provider)
+}
+
 /// `AssumeS256WhenUnadvertised` accepts only a provider that omits
 /// `code_challenge_methods_supported`; Hellhound still sends its S256 challenge.
 pub fn unadvertised_pkce_is_accepted_only_by_explicit_policy_test() {
