@@ -12,7 +12,7 @@
 
 -export([
     start/0, start/1, stop/1, issuer/1, issue_code/3, script/3, token_requests/1,
-    metadata/2, refresh_tokens/1, set_claims/2, set_introspection_expiry/2, sign/2, key/1, rotate_key/1
+    metadata/2, refresh_tokens/1, set_claims/2, set_introspection_expiry/2, key/1, rotate_key/1
 ]).
 
 -define(CLIENT, <<"hellhound-rp">>).
@@ -243,7 +243,6 @@ tokens(Table, {Nonce, AuthTime} = Grant, Opts) ->
     end,
     json(200, Body1).
 
-sign(#{table := Table}, Claims) -> sign(Table, Claims);
 sign(Table, Claims) ->
     [{key, Key, Kid}] = ets:lookup(Table, key),
     {_, Token} = jose_jws:compact(jose_jwt:sign(Key, #{<<"alg">> => <<"RS256">>, <<"kid">> => Kid}, Claims)),

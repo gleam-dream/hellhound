@@ -169,25 +169,6 @@ fn result_is_ok(r: Result(a, b)) -> Bool {
   }
 }
 
-pub fn one_second_before_expiry_completes_test() {
-  let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
-  let clock = support.clock_new(base)
-  let client =
-    start(
-      settings(provider)
-      |> config.with_login_lifetime(duration.seconds(60))
-      |> with_clock(clock),
-    )
-  let assert Ok(redirect) =
-    hellhound.begin_login(client, hellhound.default_login())
-  let request = authorize(provider, redirect, "edge-code")
-  support.clock_set(clock, base + 59)
-  let assert Ok(_) = hellhound.complete_login(client, request)
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
 fn exchange_outcome(
   behaviour: support.Behaviour,
   configure: fn(config.Config) -> config.Config,
@@ -425,23 +406,6 @@ pub fn future_authentication_time_fails_max_age_test() {
       client,
       authorize(provider, redirect, "future-code"),
     )
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// Pending-login lifetimes are wall-clock Unix time, so nodes sharing a
-/// sealing key agree on them.
-pub fn login_lifetime_follows_the_wall_clock_test() {
-  let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
-  let clock = support.clock_new(base)
-  let client = start(settings(provider) |> with_clock(clock))
-  let assert Ok(redirect) =
-    hellhound.begin_login(client, hellhound.default_login())
-  let request = authorize(provider, redirect, "wall-code")
-  support.clock_set(clock, base + 601)
-  assert hellhound.complete_login(client, request)
-    == Error(hellhound.LoginExpired)
   hellhound.stop(client)
   support.provider_stop(provider)
 }

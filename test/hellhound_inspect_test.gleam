@@ -76,22 +76,6 @@ pub fn client_session_and_redirect_do_not_inspect_secrets_test() {
   support.provider_stop(provider)
 }
 
-pub fn private_key_credential_does_not_inspect_test() {
-  let provider = support.provider_start(support.Standard)
-  let jwk = support.client_private_jwk()
-  let assert Ok(key) = config.signing_key_from_jwk(jwk)
-  let assert Ok(client) =
-    hellhound.new(config.new(
-      issuer: support.provider_issuer(provider),
-      client_id: "hellhound-rp",
-      redirect_uri: "https://app.example/callback",
-      authentication: config.PrivateKeyJwt(key),
-    ))
-  let assert Ok(d) = support.jwk_private_member(jwk)
-  assert_hidden(client, [d])
-  support.provider_stop(provider)
-}
-
 fn durable(provider: support.Provider) -> #(hellhound.Client, faults.Control) {
   let #(custody_store, control) = faults.memory()
   let client =

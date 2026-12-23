@@ -124,7 +124,7 @@ pub fn logout_revokes_and_ends_the_provider_session_test() {
     hellhound.restore_session(client, hellhound.session_reference(s))
   // Following the logout URL with the provider session cookie ends it and
   // returns to the post-logout URI with the state.
-  let assert Ok(support.Query(query)) = support.keycloak_logout(url)
+  let assert Ok(support.Query(query)) = support.visit(url)
   let assert Ok(params) = uri.parse_query(query)
   assert list.key_find(params, "state") == Ok("bye")
   hellhound.stop(client)

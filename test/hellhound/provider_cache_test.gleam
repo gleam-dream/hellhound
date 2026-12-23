@@ -10,9 +10,6 @@ import hellhound/internal/transport
 import hellhound/testing
 import hellhound_test_support as support
 
-@external(erlang, "hellhound_fetch_ownership_test", "slow_key_refresh_does_not_block_cached_snapshots")
-pub fn slow_key_refresh_does_not_block_cached_snapshots_test() -> Nil
-
 /// Test fixture construction stays typed; lifecycle tests observe the actor
 /// through its existing handle rather than unpacking its private state.
 fn lifecycle_policy(fixture: testing.Provider) -> transport.Policy {

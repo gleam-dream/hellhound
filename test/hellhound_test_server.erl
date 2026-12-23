@@ -13,7 +13,7 @@
 %%   close                             - close without replying
 -module(hellhound_test_server).
 
--export([start/2, start/3, stop/1, port/1, url/2, pki_dir/0, requests/1]).
+-export([start/2, stop/1, url/2, pki_dir/0, requests/1]).
 
 pki_dir() ->
     Dir = "build/test-pki",
@@ -23,9 +23,6 @@ pki_dir() ->
     end.
 
 start(CertName, Handler) ->
-    start(CertName, Handler, #{}).
-
-start(CertName, Handler, _Opts) ->
     Dir = binary_to_list(pki_dir()),
     Owner = self(),
     Ref = make_ref(),
@@ -48,8 +45,6 @@ stop(#{acceptor := Acceptor, listen := Listen}) ->
     exit(Acceptor, kill),
     try ssl:close(Listen) catch _:_ -> ok end,
     ok.
-
-port(#{port := Port}) -> Port.
 
 url(#{port := Port}, Path) ->
     iolist_to_binary(["https://localhost:", integer_to_list(Port), Path]).

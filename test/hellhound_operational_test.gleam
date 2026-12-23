@@ -7,7 +7,7 @@ import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/http/request
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{Some}
 import gleam/otp/actor
 import gleam/otp/static_supervisor as supervisor
 import gleam/string
@@ -15,7 +15,7 @@ import gleam/time/duration
 import hellhound
 import hellhound/config
 import hellhound/testing
-import hellhound_login_test.{authorize, logged_in, param, settings, start}
+import hellhound_login_test.{logged_in, param, settings, start}
 import hellhound_test_support as support
 
 fn wait_until(check: fn() -> Bool, tries: Int) -> Nil {
@@ -23,7 +23,7 @@ fn wait_until(check: fn() -> Bool, tries: Int) -> Nil {
     True -> Nil
     False if tries <= 0 -> panic as "condition not reached"
     False -> {
-      support.sleep(50)
+      process.sleep(50)
       wait_until(check, tries - 1)
     }
   }
@@ -235,9 +235,8 @@ pub fn repeated_logins_do_not_leak_processes_test() {
     let assert Ok(_) = hellhound.refresh(client, session)
     Nil
   })
-  support.sleep(200)
+  process.sleep(200)
   assert support.process_count() - before < 20
-  let _ = authorize
   hellhound.stop(client)
   support.provider_stop(provider)
 }
@@ -255,5 +254,4 @@ pub fn provider_calls_wait_for_one_request_timeout_test() {
       |> config.with_request_timeout(duration.seconds(12)),
     )
   assert client.backend.provider.timeout == 13_000
-  let _ = None
 }

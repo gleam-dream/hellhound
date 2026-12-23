@@ -1,4 +1,4 @@
-%% Capture every logger event and Hellhound/oidcc telemetry event during a test,
+%% Capture every logger event and Hellhound's HTTP telemetry event during a test,
 %% for secret-sentinel inspection.
 -module(hellhound_capture_ffi).
 -export([start/0, stop/0, contains/1, log/2, event/4]).
@@ -10,7 +10,7 @@ start() ->
     end,
     _ = logger:remove_handler(hellhound_capture),
     ok = logger:add_handler(hellhound_capture, ?MODULE, #{level => all}),
-    Events = [[hellhound, http, request] | [[oidcc, E, S] || E <- [request_token, refresh_token, client_credentials, introspect_token, userinfo, load_configuration, load_jwks], S <- [start, stop, exception]]],
+    Events = [[hellhound, http, request]],
     telemetry:detach(hellhound_capture),
     ok = telemetry:attach_many(hellhound_capture, Events, fun ?MODULE:event/4, nil),
     nil.

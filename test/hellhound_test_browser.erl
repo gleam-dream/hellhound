@@ -12,7 +12,7 @@
 %% SSO or simulate separate browsers.
 -module(hellhound_test_browser).
 
--export([new/0, login/4, get/2, visit/2, authorize/3, form_login/4]).
+-export([new/0, login/4, get/2, authorize/3, form_login/4]).
 
 new() -> #{cookies => #{}}.
 
@@ -44,8 +44,6 @@ login(Browser0, AuthorizationUrl, Username, Password) ->
             %% SSO: an existing session redirects immediately.
             handle_final(Other, Username)
     end.
-
-visit(Browser, Url) -> get(Browser, Url).
 
 %% Generic interactive login: follow redirects inside ProviderPrefix; on an
 %% HTML page with a POST form, submit it with its hidden inputs plus Fields

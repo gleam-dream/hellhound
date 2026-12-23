@@ -2,7 +2,7 @@
 %% connection count, keep-alive) and a silent server that never reads.
 -module(hellhound_transport_probe_ffi).
 -export([capture_server/3, heads/1, connections/1, close_connections/1,
-         silent_server/2, stop/1, mailbox_size/0, try_bind/2, kill_children/1]).
+         silent_server/2, stop/1, mailbox_size/0, kill_children/1]).
 
 %% A TLS server on Address:Port (0 = any) that records every request head,
 %% answers 200 "ok" with keep-alive, and counts accepted connections.
@@ -79,13 +79,6 @@ hold(L, Held) ->
     end.
 
 stop({Pid, _}) -> exit(Pid, kill), nil.
-
-%% Whether Address:Port can be bound by this user (e.g. 443).
-try_bind(Address, Port) ->
-    case gen_tcp:listen(Port, family(Address) ++ [{ip, Address}, {reuseaddr, true}]) of
-        {ok, S} -> gen_tcp:close(S), true;
-        _ -> false
-    end.
 
 %% Messages in the caller's mailbox, excluding the test server's own
 %% request notifications ({hellhound_test_request, _, _}).

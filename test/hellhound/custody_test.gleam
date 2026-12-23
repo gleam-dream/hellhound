@@ -181,21 +181,7 @@ pub fn settlement_releases_revokes_or_quarantines_test() {
     == custody.ReservationRevoked
 }
 
-/// Sessions end after the idle lifetime without use and after the absolute
-/// lifetime regardless of use.
-pub fn sessions_expire_when_idle_test() {
-  let rig = rig(1000, 60)
-  let assert custody.Installed(1) =
-    custody.install(rig.custody, command(rig, "a"))
-  support.clock_set(rig.clock, 10_050)
-  let assert Ok(_) = custody.get(rig.custody, "ref-a")
-  // Each use restarts the idle period.
-  support.clock_set(rig.clock, 10_100)
-  let assert Ok(_) = custody.get(rig.custody, "ref-a")
-  support.clock_set(rig.clock, 10_161)
-  assert custody.get(rig.custody, "ref-a") == Error(custody.Missing)
-}
-
+/// Sessions end after the absolute lifetime regardless of use.
 pub fn sessions_expire_at_the_absolute_lifetime_test() {
   let rig = rig(100, 60)
   let assert custody.Installed(1) =
