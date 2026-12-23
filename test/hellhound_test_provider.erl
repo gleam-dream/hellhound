@@ -51,7 +51,7 @@ metadata(#{table := Table}, Overrides) ->
 no_revocation(Overrides) ->
     maps:merge(#{<<"revocation_endpoint">> => delete}, Overrides).
 
-%% Every token that a revocation request named.
+%% Every token that was revoked.
 revoked_tokens(#{table := Table}) ->
     [T || {{revoked, T}, _} <- ets:tab2list(Table)].
 
@@ -172,8 +172,12 @@ handle(Table, #{path := <<"/token">>, body := Body}) ->
     end;
 handle(Table, #{path := <<"/revoke">>, body := Body}) ->
     #{<<"token">> := Token} = maps:from_list(uri_string:dissect_query(Body)),
-    ets:insert(Table, {{revoked, Token}, true}),
-    json(200, #{});
+    case ets:take(Table, {script, revocation}) of
+        [{_, {status, Status, Error}}] -> json(Status, #{<<"error">> => Error});
+        [] ->
+            ets:insert(Table, {{revoked, Token}, true}),
+            json(200, #{})
+    end;
 handle(Table, #{path := <<"/userinfo">>}) ->
     Default = json(200, #{<<"sub">> => <<"subject-1">>, <<"email">> => <<"user@example.test">>}),
     case ets:take(Table, {script, userinfo}) of

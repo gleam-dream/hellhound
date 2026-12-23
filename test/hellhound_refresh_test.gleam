@@ -22,6 +22,12 @@ fn refresh_token_of(provider: support.Provider) -> String {
   token
 }
 
+/// A clock that stands still falls behind the provider, whose ID tokens would
+/// then be from the future. So it starts a little ahead.
+fn frozen_now() -> Int {
+  support.now_seconds() + 5
+}
+
 fn token(access: hellhound.Access) -> String {
   hellhound.access_token_value(access.token)
 }
@@ -60,7 +66,7 @@ pub fn no_function_gives_a_token_that_was_not_saved_test() {
     },
   ])
   let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
+  let base = frozen_now()
   let clock = support.clock_new(base)
   let #(settings, control) = shared_store(provider, clock)
   let client =
@@ -108,7 +114,7 @@ fn node_death(
   ended ended: Int,
 ) -> Nil {
   let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
+  let base = frozen_now()
   let clock = support.clock_new(base)
   let #(settings, _) = shared_store(provider, clock)
   let settings =
@@ -186,7 +192,7 @@ fn supervised_children(
 /// at once that nothing was sent.
 pub fn a_stop_during_the_provider_call_test() {
   let provider = support.provider_start(support.Standard)
-  let clock = support.clock_new(support.now_seconds())
+  let clock = support.clock_new(frozen_now())
   let #(settings, _) = shared_store(provider, clock)
   let client = start(settings)
   let first = logged_in(provider, client)
@@ -232,11 +238,29 @@ pub fn a_stop_during_the_provider_call_test() {
 /// An answer that Hellhound refuses brought a new refresh token. What became
 /// of it is an event, with the correlation of the request.
 pub fn tokens_that_were_not_saved_are_reported_test() {
-  use #(variant, outcome) <- list.each([
-    #(support.WithRevocation, telemetry.UnsavedTokensRevoked),
-    #(support.Standard, telemetry.RefreshTokenLeftWithoutEndpoint),
+  let revoked = telemetry.UnsavedTokensRevoked
+  let answers = fn(status) {
+    support.script(_, support.Revocation, support.Status(status, "x"))
+  }
+  use #(variant, prepare, outcome) <- list.each([
+    #(support.WithRevocation, fn(_) { Nil }, revoked),
+    #(
+      support.Standard,
+      fn(_) { Nil },
+      telemetry.RefreshTokenLeftWithoutEndpoint,
+    ),
+    // The provider can answer later, so the request is repeated.
+    #(support.WithRevocation, answers(503), revoked),
+    #(support.WithRevocation, answers(429), revoked),
+    // It refuses this request, and would refuse it again.
+    #(
+      support.WithRevocation,
+      answers(400),
+      telemetry.RefreshTokenLeftAfterFailure,
+    ),
   ])
   let provider = support.provider_start(variant)
+  prepare(provider)
   let client = start(settings(provider))
   let session = logged_in(provider, client)
   let correlation = correlation.from_key("refresh-7")

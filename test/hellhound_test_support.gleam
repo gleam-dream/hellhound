@@ -146,6 +146,8 @@ pub type ScriptKey {
   Code(String)
   Refresh(String)
   Userinfo
+  /// The next revocation request.
+  Revocation
 }
 
 pub type Behaviour {
