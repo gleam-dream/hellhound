@@ -449,3 +449,19 @@ pub fn configured_scopes_count_towards_the_login_cookie_test() {
     )
     == [config.LoginCookieTooLarge]
 }
+
+/// An entry that is no host name matches no request, so it is refused at start.
+pub fn allowed_hosts_are_host_names_test() {
+  let hosts = [
+    "", "idp.example/path", "idp.example:8443", "idp.example?b", "idp.example#x",
+    "user@idp.example", "idp example",
+  ]
+  assert errors(config.with_allowed_hosts(base(), hosts))
+    == list.map(hosts, config.InvalidAllowedHost)
+  assert errors(
+      config.with_allowed_hosts(base(), [
+        "IDP.example", "localhost", "127.0.0.1", "idp_1.example", "idp.example.",
+      ]),
+    )
+    == []
+}
