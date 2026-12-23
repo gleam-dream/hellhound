@@ -17,8 +17,8 @@
 ////   path, status or failure reason, duration and the caller's correlation.
 ////
 //// Requests run on the Hellhound client's supervised, shared HTTP Gun client
-//// when the policy carries a pool; otherwise (startup discovery, tests) on a
-//// one-shot client stopped after the request.
+//// when the policy carries a pool, startup discovery included; otherwise
+//// (tests) on a one-shot client stopped after the request.
 
 import exception
 import gleam/bit_array
