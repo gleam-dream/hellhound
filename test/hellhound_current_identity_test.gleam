@@ -536,6 +536,48 @@ pub fn one_probe_is_sent_after_the_window_test() {
   support.provider_stop(provider)
 }
 
+/// A probe whose session is logged out before custody records the answer
+/// leaves the circuit as it was: the next renewal is again a single probe.
+pub fn a_probe_of_a_logged_out_session_does_not_close_the_circuit_test() {
+  let provider = support.provider_start(support.Standard)
+  claims(provider, [issued_ago(1000)])
+  let monotonic = support.clock_new(0)
+  let client =
+    start(settings(provider) |> support.with_monotonic_clock(monotonic))
+  let first = logged_in(provider, client)
+  script_refreshes(provider, support.Status(503, "temporarily_unavailable"))
+  let assert Error(hellhound.RefreshQuarantined(_)) =
+    hellhound.current_identity(client, first, bound(client))
+  let probe = logged_in(provider, client)
+  let rest = list.map([1, 2, 3], fn(_) { logged_in(provider, client) })
+  claims(provider, [])
+  script_refreshes(provider, support.DelayStatus(600, 400, "invalid_request"))
+  support.clock_set(monotonic, 60_000)
+  process.spawn(fn() {
+    process.sleep(200)
+    hellhound.logout(client, probe, hellhound.default_logout())
+  })
+  assert hellhound.current_identity(client, probe, bound(client))
+    == Error(hellhound.SessionNotFound)
+  script_refreshes(provider, support.Delay(600))
+  support.clock_set(monotonic, 120_000)
+  let results =
+    support.spawn_collect(
+      list.map(rest, fn(session) {
+        fn() {
+          hellhound.current_identity(client, session, bound(client))
+          |> result.replace(Nil)
+        }
+      }),
+      30_000,
+    )
+  let paused = Error(hellhound.RefreshNotSent(hellhound.RenewalPaused))
+  assert list.count(results, fn(result) { result == paused }) == 2
+  assert list.count(results, fn(result) { result == Ok(Nil) }) == 1
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
 /// A response rejected for one session says nothing about the provider: that
 /// session is quarantined, and the others still renew.
 pub fn a_rejected_response_does_not_pause_other_sessions_test() {
