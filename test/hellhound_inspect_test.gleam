@@ -229,17 +229,14 @@ pub fn custody_values_do_not_inspect_secrets_test() {
       id_token: option.Some("SENTINEL-ID"),
       scopes: [],
     )
-  let new_refresh_token =
-    custody.new_refresh_token(
+  let brought =
+    custody.brought(
       option.Some("SENTINEL-REFRESH"),
       sent: dispatch.refresh_token,
+      lifetime_stated: True,
     )
   let called =
-    refresher.Accepted(
-      tokens: fresh,
-      claims: refresher.ClaimsKept,
-      new_refresh_token:,
-    )
+    refresher.Accepted(tokens: fresh, claims: refresher.ClaimsKept, brought:)
   let reported =
     custody.report(client.custody, dispatch, custody.Refreshed(fresh))
   let assert custody.Recorded(_) = reported

@@ -113,7 +113,7 @@ pub fn an_old_command_is_refused_not_reinstalled_test() {
 fn reserve(rig: Rig, revision: Int) -> custody.Reservation {
   custody.reserve(
     rig.custody,
-    custody.Ticket("ref-a", revision),
+    custody.Ticket(redacted.new("ref-a"), revision),
     "provider",
     custody.hold(rig.custody, 10_000),
   )
@@ -130,10 +130,13 @@ fn installed(rig: Rig) -> Nil {
   Nil
 }
 
-fn new_refresh_token(
-  dispatch: custody.Dispatch,
-) -> option.Option(custody.ForProvider) {
-  custody.new_refresh_token(Some("rt-2"), sent: dispatch.refresh_token)
+/// The answer to `dispatch` brought this refresh token.
+fn brought(dispatch: custody.Dispatch, token: String) -> custody.Brought {
+  custody.brought(
+    Some(token),
+    sent: dispatch.refresh_token,
+    lifetime_stated: True,
+  )
 }
 
 /// The access token that the store has now.
@@ -155,9 +158,8 @@ pub fn abandoning_without_a_new_refresh_token_keeps_the_stored_one_test() {
   installed(rig)
   let dispatch = reserved(rig, 1)
   // The provider sent the old one again.
-  let same =
-    custody.new_refresh_token(Some("rt-a"), sent: dispatch.refresh_token)
-  assert same == None
+  let same = brought(dispatch, "rt-a")
+  assert same == custody.OnlyAccessToken(lifetime_stated: True)
   assert custody.abandon(rig.custody, dispatch, same) == custody.NotSaved
   let assert custody.Reserved(_) = reserve(rig, 1)
 }
@@ -224,7 +226,7 @@ pub fn a_report_for_an_ended_session_says_so_test() {
     custody.remove(rig.custody, "ref-a", "provider", custody.RevokeLateTokens)
   assert custody.report(rig.custody, dispatch, custody.Refreshed(fresh()))
     == custody.SessionOver(custody.Missing)
-  assert custody.abandon(rig.custody, dispatch, new_refresh_token(dispatch))
+  assert custody.abandon(rig.custody, dispatch, brought(dispatch, "rt-2"))
     == custody.SessionEnded(custody.Missing)
 }
 
@@ -243,7 +245,7 @@ pub fn a_logout_that_keeps_tokens_tells_the_refresh_test() {
     == #(10_016, 0)
   assert custody.report(custody, dispatch, custody.Refreshed(fresh()))
     == custody.SessionOver(custody.TokensKept)
-  assert custody.abandon(custody, dispatch, None)
+  assert custody.abandon(custody, dispatch, brought(dispatch, "rt-a"))
     == custody.SessionEnded(custody.TokensKept)
 }
 
@@ -254,7 +256,7 @@ pub fn abandoning_settles_an_unconfirmed_save_test() {
   installed(rig)
   let dispatch = reserved(rig, 1)
   let assert Ok(Some(before)) = store.get(rig.store, record_key("ref-a"))
-  assert custody.abandon(rig.custody, dispatch, new_refresh_token(dispatch))
+  assert custody.abandon(rig.custody, dispatch, brought(dispatch, "rt-2"))
     == custody.NotSaved
   let late = store.Record(..before, version: before.version + 1)
   assert store.put(rig.store, late, store.AtVersion(before.version))
@@ -268,7 +270,7 @@ pub fn abandoning_finds_a_save_that_landed_test() {
   let dispatch = reserved(rig, 1)
   let assert custody.Recorded(_) =
     custody.report(rig.custody, dispatch, custody.Refreshed(fresh()))
-  assert custody.abandon(rig.custody, dispatch, new_refresh_token(dispatch))
+  assert custody.abandon(rig.custody, dispatch, brought(dispatch, "rt-2"))
     == custody.WasSaved
   let assert custody.Reserved(_) = reserve(rig, 2)
 }

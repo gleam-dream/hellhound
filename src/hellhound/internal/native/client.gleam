@@ -194,12 +194,16 @@ pub fn refresh(
     Error(failure) -> protocol.NothingIssued(failure)
     Ok(#(snapshot, body)) ->
       protocol.Issued(
-        new_refresh_token: decode.run(
-          body,
-          decode.at(["refresh_token"], decode.string),
-        )
-          |> option.from_result
-          |> custody.new_refresh_token(sent: refresh_token),
+        brought: custody.brought(
+          decode.run(body, decode.at(["refresh_token"], decode.string))
+            |> option.from_result,
+          sent: refresh_token,
+          lifetime_stated: decode.run(
+            body,
+            decode.at(["expires_in"], lifetime_decoder()),
+          )
+            |> result.is_ok,
+        ),
         answer: token_response(client, snapshot, body, None)
           |> result.map(sealed_response(client, _)),
       )
@@ -422,24 +426,26 @@ type RawToken {
   )
 }
 
+/// A lifetime is a non-negative integer (some providers send a string).
+fn lifetime_decoder() -> decode.Decoder(Option(Int)) {
+  decode.one_of(decode.int, [
+    decode.then(decode.string, fn(s) {
+      case int.parse(s) {
+        Ok(n) -> decode.success(n)
+        Error(Nil) -> decode.failure(0, "expires_in")
+      }
+    }),
+  ])
+  |> decode.then(fn(n) {
+    case n >= 0 {
+      True -> decode.success(Some(n))
+      False -> decode.failure(None, "expires_in")
+    }
+  })
+}
+
 fn raw_token_decoder() -> decode.Decoder(RawToken) {
   let opt_string = decode.optional(decode.string)
-  // A lifetime is a non-negative integer (some providers send a string).
-  let expires =
-    decode.one_of(decode.int, [
-      decode.then(decode.string, fn(s) {
-        case int.parse(s) {
-          Ok(n) -> decode.success(n)
-          Error(Nil) -> decode.failure(0, "expires_in")
-        }
-      }),
-    ])
-    |> decode.then(fn(n) {
-      case n >= 0 {
-        True -> decode.success(Some(n))
-        False -> decode.failure(None, "expires_in")
-      }
-    })
   // Hellhound sends access tokens as Bearer tokens only (RFC 6750); a
   // sender-constrained type such as DPoP would be misused.
   let bearer =
@@ -458,7 +464,11 @@ fn raw_token_decoder() -> decode.Decoder(RawToken) {
     })
   use access_token <- decode.field("access_token", present)
   use token_type <- decode.optional_field("token_type", "Bearer", bearer)
-  use expires_in <- decode.optional_field("expires_in", None, expires)
+  use expires_in <- decode.optional_field(
+    "expires_in",
+    None,
+    lifetime_decoder(),
+  )
   use refresh_token <- decode.optional_field("refresh_token", None, opt_string)
   use id_token <- decode.optional_field("id_token", None, opt_string)
   use scopes <- decode.optional_field("scope", [], scopes_decoder())

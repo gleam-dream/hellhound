@@ -10,9 +10,12 @@ import gleam/time/duration
 import hellhound
 import hellhound/config
 import hellhound/internal/secure
+import hellhound/telemetry
 import hellhound_login_test.{logged_in, settings, start, with_clock}
 import hellhound_store_support as faults
 import hellhound_test_support as support
+import sinal
+import sinal/correlation
 
 fn refresh_token_of(provider: support.Provider) -> String {
   let assert [token] = support.refresh_tokens(provider)
@@ -223,5 +226,42 @@ pub fn a_stop_during_the_provider_call_test() {
   let assert Ok(Nil) = process.receive(stopped, 6000)
   // Nothing was started for the second request, not even later.
   assert support.token_requests(provider) == requests + 1
+  support.provider_stop(provider)
+}
+
+/// An answer that Hellhound refuses brought a new refresh token. What became
+/// of it is an event, with the correlation of the request.
+pub fn tokens_that_were_not_saved_are_reported_test() {
+  use #(variant, outcome) <- list.each([
+    #(support.WithRevocation, telemetry.UnsavedTokensRevoked),
+    #(support.Standard, telemetry.RefreshTokenLeftWithoutEndpoint),
+  ])
+  let provider = support.provider_start(variant)
+  let client = start(settings(provider))
+  let session = logged_in(provider, client)
+  let correlation = correlation.from_key("refresh-7")
+  let events = process.new_subject()
+  let plan =
+    sinal.subscriptions([
+      sinal.subscription(telemetry.unsaved_tokens(), fn(_, event) {
+        process.send(events, event)
+      }),
+    ])
+  let assert Ok(_) =
+    sinal.with_subscriptions(plan, fn() {
+      support.script(
+        provider,
+        support.Refresh(refresh_token_of(provider)),
+        support.IdToken("changed_nonce"),
+      )
+      let assert Error(hellhound.RefreshQuarantined(_)) =
+        hellhound.refresh(
+          hellhound.with_correlation(client, correlation),
+          session,
+        )
+      assert process.receive(events, 5000)
+        == Ok(telemetry.UnsavedTokens(outcome:, correlation: Some(correlation)))
+    })
+  hellhound.stop(client)
   support.provider_stop(provider)
 }

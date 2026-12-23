@@ -143,7 +143,10 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
   let assert Ok(bound) = hellhound.claims_age(client, duration.minutes(30))
   let assert Ok(_) = hellhound.current_identity(client, other, bound)
   let assert Ok(_) = hellhound.logout(client, other, hellhound.default_logout())
-  assert list.length(defined_events()) >= 5
+  // The refused refresh gives its tokens up in its own process. A stop waits
+  // for it.
+  hellhound.stop(client)
+  assert list.length(defined_events()) >= 6
   assert captured_events() == defined_events()
 
   let errors =
@@ -179,6 +182,5 @@ pub fn no_secret_reaches_errors_logs_or_telemetry_test() {
     assert #(secret, string.contains(errors, secret)) == #(secret, False)
     assert #(secret, captured(secret)) == #(secret, False)
   })
-  hellhound.stop(client)
   support.provider_stop(provider)
 }

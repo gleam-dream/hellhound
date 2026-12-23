@@ -10,7 +10,7 @@ import gleam/otp/factory_supervisor as factory
 import gleam/otp/supervision
 import gleam/result
 import hellhound/internal/custody.{
-  type Custody, type Dispatch, type ForProvider, type Hold,
+  type Brought, type Custody, type Dispatch, type ForProvider, type Hold,
 }
 import hellhound/internal/quarantine
 
@@ -55,13 +55,9 @@ pub fn longest_wait_ms(steps: Steps) -> Int {
 
 /// The provider's answer to one refresh.
 pub type Called(unused) {
-  Accepted(
-    tokens: custody.Fresh,
-    claims: Claims,
-    new_refresh_token: Option(ForProvider),
-  )
+  Accepted(tokens: custody.Fresh, claims: Claims, brought: Brought)
   /// It issued tokens, and a check refused them.
-  Refused(new_refresh_token: Option(ForProvider), reason: quarantine.Reason)
+  Refused(brought: Brought, reason: quarantine.Reason)
   Unusable(custody.Why)
   NotUsed(unused)
 }
@@ -93,7 +89,7 @@ pub type End {
   Settled
   /// An access token without a new refresh token was not saved. It expires by
   /// itself.
-  AccessTokenLeft
+  AccessTokenLeft(lifetime_stated: Bool)
   RefreshTokenRevoked
   /// The new refresh token stays valid at the provider until it expires there.
   RefreshTokenLeft(NotRevoked)
@@ -103,6 +99,9 @@ pub type NotRevoked {
   /// The logout asked to leave the tokens valid.
   SkippedAtLogout
   NoRevocationEndpoint
+  /// The provider refuses the request, so it is not repeated.
+  RevocationRefused
+  /// The provider did not answer, or could not act.
   RevocationFailed
 }
 
@@ -293,13 +292,14 @@ fn settle(
 ) -> Nil {
   case reported, called {
     custody.Recorded(_), Accepted(..) -> job.ended(Settled)
-    custody.Recorded(_), _ -> drop_tokens(job, called, job.revoke)
-    custody.SessionOver(gone), _ -> session_over(job, called, gone)
+    custody.Recorded(_), _ -> drop_tokens(job, called, hold, stopping)
+    custody.SessionOver(gone), _ ->
+      session_over(job, called, gone, hold, stopping)
     custody.Unconfirmed, _ -> {
       let pause = 1000 + int.random(2000)
       let needed = pause + job.steps.store_ms + give_up_ms(job.steps)
       case stopping || custody.left_ms(job.custody, hold) < needed {
-        True -> give_up(job, dispatch, called)
+        True -> give_up(job, dispatch, called, hold, stopping)
         False -> {
           let stopping = asked_to_stop(within: pause)
           let reported = report(job, dispatch, called)
@@ -315,16 +315,19 @@ fn give_up(
   job: Job(unused),
   dispatch: Dispatch,
   called: Called(unused),
+  hold: Hold,
+  stopping: Bool,
 ) -> Nil {
   case called {
-    Accepted(new_refresh_token:, ..) ->
-      case custody.abandon(job.custody, dispatch, new_refresh_token) {
+    Accepted(brought:, ..) ->
+      case custody.abandon(job.custody, dispatch, brought) {
         custody.WasSaved -> job.ended(Settled)
-        custody.SessionEnded(gone) -> session_over(job, called, gone)
+        custody.SessionEnded(gone) ->
+          session_over(job, called, gone, hold, stopping)
         custody.NotSaved | custody.SaveUnknown ->
-          drop_tokens(job, called, job.revoke)
+          drop_tokens(job, called, hold, stopping)
       }
-    _ -> drop_tokens(job, called, job.revoke)
+    _ -> drop_tokens(job, called, hold, stopping)
   }
 }
 
@@ -333,11 +336,14 @@ fn session_over(
   job: Job(unused),
   called: Called(unused),
   gone: custody.Gone,
+  hold: Hold,
+  stopping: Bool,
 ) -> Nil {
-  drop_tokens(job, called, case gone {
-    custody.TokensKept -> fn(_) { Error(SkippedAtLogout) }
-    custody.Missing | custody.Lost -> job.revoke
-  })
+  case gone, brought(called) {
+    custody.TokensKept, Some(custody.NewRefreshToken(_)) ->
+      job.ended(RefreshTokenLeft(SkippedAtLogout))
+    _, _ -> drop_tokens(job, called, hold, stopping)
+  }
 }
 
 /// Revoke the new refresh token that this answer brought. A lone access token
@@ -346,19 +352,47 @@ fn session_over(
 fn drop_tokens(
   job: Job(unused),
   called: Called(unused),
-  revoke: fn(ForProvider) -> Result(Nil, NotRevoked),
+  hold: Hold,
+  stopping: Bool,
 ) -> Nil {
-  job.ended(case called {
-    Unusable(_) | NotUsed(_) -> Settled
-    Accepted(new_refresh_token: Some(token), ..)
-    | Refused(new_refresh_token: Some(token), ..) ->
-      case revoke(token) {
-        Ok(Nil) -> RefreshTokenRevoked
-        Error(why) -> RefreshTokenLeft(why)
-      }
-    Accepted(new_refresh_token: None, ..)
-    | Refused(new_refresh_token: None, ..) -> AccessTokenLeft
+  job.ended(case brought(called) {
+    None -> Settled
+    Some(custody.OnlyAccessToken(lifetime_stated:)) ->
+      AccessTokenLeft(lifetime_stated:)
+    Some(custody.NewRefreshToken(token)) ->
+      revoke(job, token, hold, stopping, 1000)
   })
+}
+
+fn brought(called: Called(unused)) -> Option(Brought) {
+  case called {
+    Accepted(brought:, ..) | Refused(brought:, ..) -> Some(brought)
+    Unusable(_) | NotUsed(_) -> None
+  }
+}
+
+/// Repeat a revocation that failed while the hold lasts, with longer and
+/// longer pauses.
+fn revoke(
+  job: Job(unused),
+  token: ForProvider,
+  hold: Hold,
+  stopping: Bool,
+  pause: Int,
+) -> End {
+  case job.revoke(token) {
+    Ok(Nil) -> RefreshTokenRevoked
+    Error(RevocationFailed) -> {
+      let wait = pause + int.random(pause)
+      let time =
+        custody.left_ms(job.custody, hold) >= wait + job.steps.revoke_ms
+      case stopping || !time || asked_to_stop(within: wait) {
+        True -> RefreshTokenLeft(RevocationFailed)
+        False -> revoke(job, token, hold, False, pause * 2)
+      }
+    }
+    Error(why) -> RefreshTokenLeft(why)
+  }
 }
 
 @external(erlang, "timer", "kill_after")

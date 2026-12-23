@@ -2673,7 +2673,7 @@ fn not_free(
         True -> {
           process.sleep(pause)
           let newer = custody.NewerThan(ticket.revision)
-          case load_token(client, ticket.reference, newer) {
+          case load_token(client, redacted.reveal(ticket.reference), newer) {
             Error(error) -> undispatched(Error(error), None)
             Ok(custody.Usable(token)) -> joined(client, token)
             Ok(custody.NotUsable(alive)) ->
@@ -2715,6 +2715,7 @@ fn refresh_job(
   ticket: custody.Ticket,
 ) -> refresher.Job(SessionError) {
   let steps = refresh_steps(client.settings)
+  let started = secure.monotonic_ms()
   refresher.Job(
     custody: custody.Custody(
       ..client.custody,
@@ -2730,12 +2731,47 @@ fn refresh_job(
       |> result.map_error(fn(failure) {
         case failure {
           protocol.Policy("endpoint_missing") -> refresher.NoRevocationEndpoint
+          // The provider understood the request and will refuse it again.
+          protocol.Endpoint(status:, ..) if status < 500 && status != 429 ->
+            refresher.RevocationRefused
           _ -> refresher.RevocationFailed
         }
       })
     },
-    ended: fn(_) { Nil },
+    ended: fn(end) { report_end(client, started, end) },
   )
+}
+
+/// Tokens that a refresh could not save are an event of their own: the caller
+/// has its answer before their end is known.
+fn report_end(client: Client, started: Int, end: refresher.End) -> Nil {
+  let outcome = case end {
+    refresher.Settled -> None
+    refresher.RefreshTokenRevoked -> Some(telemetry.UnsavedTokensRevoked)
+    refresher.AccessTokenLeft(lifetime_stated: True) ->
+      Some(telemetry.AccessTokenLeft)
+    refresher.AccessTokenLeft(lifetime_stated: False) ->
+      Some(telemetry.AccessTokenLeftWithoutLifetime)
+    refresher.RefreshTokenLeft(why) ->
+      Some(case why {
+        refresher.SkippedAtLogout -> telemetry.RefreshTokenLeftAtLogout
+        refresher.NoRevocationEndpoint ->
+          telemetry.RefreshTokenLeftWithoutEndpoint
+        refresher.RevocationRefused | refresher.RevocationFailed ->
+          telemetry.RefreshTokenLeftAfterFailure
+      })
+  }
+  case outcome {
+    None -> Nil
+    Some(outcome) ->
+      sinal.emit(
+        telemetry.unsaved_tokens(),
+        telemetry.SessionMeasurements(
+          duration_ms: secure.monotonic_ms() - started,
+        ),
+        telemetry.UnsavedTokens(outcome:, correlation: client.correlation),
+      )
+  }
 }
 
 /// The caller's answer to the first report of its own refresh.
@@ -2803,9 +2839,9 @@ fn call_provider(
   client: Client,
   dispatch: custody.Dispatch,
 ) -> refresher.Called(SessionError) {
-  let refused = fn(new_refresh_token, problem) {
+  let refused = fn(brought, problem) {
     let reason = quarantine_reason(ResponseRejected(problem))
-    refresher.Refused(new_refresh_token:, reason:)
+    refresher.Refused(brought:, reason:)
   }
   let backend =
     native.within_steps(
@@ -2814,18 +2850,14 @@ fn call_provider(
       key_fetch_ms: longest_key_fetch_ms + 1000,
     )
   case native.refresh(backend, refresh_token: dispatch.refresh_token) {
-    protocol.Issued(new_refresh_token:, answer: Ok(response)) ->
+    protocol.Issued(brought:, answer: Ok(response)) ->
       case accept_refresh(client, dispatch, response) {
         Ok(claims) ->
-          refresher.Accepted(
-            tokens: response.tokens,
-            claims:,
-            new_refresh_token:,
-          )
-        Error(problem) -> refused(new_refresh_token, problem)
+          refresher.Accepted(tokens: response.tokens, claims:, brought:)
+        Error(problem) -> refused(brought, problem)
       }
-    protocol.Issued(new_refresh_token:, answer: Error(failure)) ->
-      refused(new_refresh_token, case failure {
+    protocol.Issued(brought:, answer: Error(failure)) ->
+      refused(brought, case failure {
         protocol.IdTokenInvalid(reason:, claim:) ->
           RefreshedIdTokenInvalid(identity_problem(reason, claim))
         _ -> RefreshResponseMalformed
@@ -2878,10 +2910,11 @@ fn accept_refresh(
   response: protocol.TokenResponse,
 ) -> Result(refresher.Claims, RefreshValidationError) {
   let client_id = client.settings.client_id
+  let evidence = redacted.reveal(dispatch.evidence)
   use claims <- result.try(case response.id_token {
     Some(id_token) -> {
       let claims = id_token.claims
-      let original = dispatch.identity
+      let original = redacted.reveal(dispatch.identity)
       use _ <- result.try(case protocol.string_claim(claims, "iss") {
         Some(value) if value == original.issuer -> Ok(Nil)
         _ -> Error(RefreshedIssuerMismatch)
@@ -2902,16 +2935,13 @@ fn accept_refresh(
       use _ <- result.try(case protocol.string_claim(claims, "nonce") {
         None -> Ok(Nil)
         Some(nonce) ->
-          case secure.constant_time_equal(nonce, dispatch.evidence.nonce) {
+          case secure.constant_time_equal(nonce, evidence.nonce) {
             True -> Ok(Nil)
             False -> Error(RefreshedNonceMismatch)
           }
       })
       use _ <- result.try(
-        case
-          protocol.time_claim(claims, "auth_time"),
-          dispatch.evidence.auth_time
-        {
+        case protocol.time_claim(claims, "auth_time"), evidence.auth_time {
           Some(new), Some(old) if new != old ->
             Error(RefreshedAuthenticationTimeMismatch)
           _, _ -> Ok(Nil)

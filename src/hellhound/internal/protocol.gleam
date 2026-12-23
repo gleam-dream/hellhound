@@ -76,14 +76,11 @@ pub type ClientGrant {
   )
 }
 
-/// How a refresh request ended. Once the provider has issued tokens, its new
-/// refresh token is known even when the rest of the answer is refused.
+/// How a refresh request ended. What the provider has issued is known even
+/// when the rest of the answer is refused.
 pub type RefreshAnswer {
   NothingIssued(Failure)
-  Issued(
-    new_refresh_token: Option(custody.ForProvider),
-    answer: Result(TokenResponse, Failure),
-  )
+  Issued(brought: custody.Brought, answer: Result(TokenResponse, Failure))
 }
 
 pub type Introspected {

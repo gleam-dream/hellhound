@@ -70,9 +70,10 @@ fn accepted(
         scopes: [],
       ),
       claims: refresher.ClaimsKept,
-      new_refresh_token: custody.new_refresh_token(
+      brought: custody.brought(
         refresh_token,
         sent: dispatch.refresh_token,
+        lifetime_stated: False,
       ),
     )
   }
@@ -83,9 +84,10 @@ fn refused(
 ) -> fn(custody.Dispatch) -> refresher.Called(Nil) {
   fn(dispatch: custody.Dispatch) {
     refresher.Refused(
-      new_refresh_token: custody.new_refresh_token(
+      brought: custody.brought(
         refresh_token,
         sent: dispatch.refresh_token,
+        lifetime_stated: False,
       ),
       reason: scope_change(),
     )
@@ -94,6 +96,10 @@ fn refused(
 
 fn scope_change() -> quarantine.Reason {
   quarantine.reason("response:scope_change")
+}
+
+fn ticket() -> custody.Ticket {
+  custody.Ticket(reference: redacted.new("ref"), revision: 1)
 }
 
 /// The access token that the store has now.
@@ -164,7 +170,7 @@ fn refresh_revoking(
       name,
       refresher.Job(
         custody:,
-        ticket: custody.Ticket("ref", 1),
+        ticket: ticket(),
         provider: "provider",
         steps: lasting(work_ms),
         call: fn(dispatch) {
@@ -279,7 +285,7 @@ pub fn not_running_and_died_are_two_answers_test() {
   let job =
     refresher.Job(
       custody: { refresh_into_an_outage(2000, 0) }.custody,
-      ticket: custody.Ticket("ref", 1),
+      ticket: ticket(),
       provider: "provider",
       steps:,
       call: fn(_) { panic as "not running" },
@@ -297,7 +303,7 @@ fn later(custody: custody.Custody, seconds: Int) -> custody.Custody {
 
 fn reserve(custody: custody.Custody) -> custody.Reservation {
   let hold = custody.hold(custody, 1000)
-  custody.reserve(custody, custody.Ticket("ref", 1), "provider", hold)
+  custody.reserve(custody, ticket(), "provider", hold)
 }
 
 /// An access token without a new refresh token expires by itself. Revoking it
@@ -315,7 +321,7 @@ pub fn a_lone_access_token_is_not_revoked_test() {
       faults.ReadsFail,
     ))
   assert process.receive(run.events, 3000)
-    == Ok(Ended(refresher.AccessTokenLeft))
+    == Ok(Ended(refresher.AccessTokenLeft(lifetime_stated: False)))
 }
 
 /// A refused answer is recorded, and its new refresh token is revoked.
@@ -353,7 +359,7 @@ pub fn a_process_that_starts_too_late_does_nothing_test() {
         process.send(reserved, Nil)
         0
       }),
-      ticket: custody.Ticket("ref", 1),
+      ticket: ticket(),
       provider: "provider",
       steps:,
       call: fn(_) { panic as "asked too late" },
@@ -395,6 +401,17 @@ pub fn a_failed_revocation_is_repeated_test() {
   assert process.receive(run.events, 4000) == Ok(Revoked("rt-2"))
   assert process.receive(run.events, 1000)
     == Ok(Ended(refresher.RefreshTokenRevoked))
+}
+
+/// A provider that refuses the request will refuse it again.
+pub fn a_refused_revocation_is_not_repeated_test() {
+  let run =
+    refresh_revoking(10_000, 0, refused(Some("rt-2")), fn(_) { Nil }, fn(_) {
+      Error(refresher.RevocationRefused)
+    })
+  assert process.receive(run.events, 1000) == Ok(Revoked("rt-2"))
+  assert process.receive(run.events, 1000)
+    == Ok(Ended(refresher.RefreshTokenLeft(refresher.RevocationRefused)))
 }
 
 /// The repeats end in time, and the end says that the token is still valid.

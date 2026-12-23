@@ -99,18 +99,26 @@ fn refresh_token_for_provider(token: String) -> ForProvider {
   ForProvider(token: redacted.new(token), hint: "refresh_token")
 }
 
-/// The refresh token of an answer, unless it is the one that was sent.
-pub fn new_refresh_token(
-  answered: Option(String),
+/// What a refresh leaves valid at the provider when it is not saved.
+pub type Brought {
+  NewRefreshToken(ForProvider)
+  /// No refresh token, or the one that was sent. Without a stated lifetime,
+  /// nobody knows when the access token ends.
+  OnlyAccessToken(lifetime_stated: Bool)
+}
+
+pub fn brought(
+  refresh_token: Option(String),
   sent sent: ForProvider,
-) -> Option(ForProvider) {
-  case answered {
+  lifetime_stated lifetime_stated: Bool,
+) -> Brought {
+  case refresh_token {
     Some(token) ->
       case token == redacted.reveal(sent.token) {
-        True -> None
-        False -> Some(refresh_token_for_provider(token))
+        True -> OnlyAccessToken(lifetime_stated:)
+        False -> NewRefreshToken(refresh_token_for_provider(token))
       }
-    None -> None
+    None -> OnlyAccessToken(lifetime_stated:)
   }
 }
 
@@ -195,11 +203,11 @@ pub type Custody {
 /// A session as the store showed it. It may be of any age, so it gives facts
 /// and no token that a caller could use.
 pub opaque type Alive {
-  Alive(reference: String, entry: Redacted(Entry))
+  Alive(reference: Redacted(String), entry: Redacted(Entry))
 }
 
 pub fn reference(alive: Alive) -> String {
-  alive.reference
+  redacted.reveal(alive.reference)
 }
 
 pub fn provider(alive: Alive) -> String {
@@ -232,7 +240,7 @@ pub fn payload_text(id_token: String) -> Result(String, Nil) {
 
 /// What a refresh needs to know of an earlier read. It has no tokens.
 pub type Ticket {
-  Ticket(reference: String, revision: Int)
+  Ticket(reference: Redacted(String), revision: Int)
 }
 
 pub fn ticket(alive: Alive) -> Ticket {
@@ -258,7 +266,7 @@ pub opaque type AccessToken {
 fn alive_now(reference: String, entry: Entry) -> SessionToken {
   let access_token = entry.tokens.access_token
   SessionToken(
-    alive: Alive(reference:, entry: redacted.new(entry)),
+    alive: Alive(reference: redacted.new(reference), entry: redacted.new(entry)),
     access_token: AccessToken(
       reveal: fn() { access_token },
       token_type: entry.tokens.token_type,
@@ -629,15 +637,15 @@ pub fn install(custody: Custody, command: Install) -> InstallReply {
 
 pub type Dispatch {
   Dispatch(
-    reference: String,
+    reference: Redacted(String),
     provider: String,
     dispatch_id: String,
     /// The record's version and the tokens' revision when it was reserved.
     version: Int,
     revision: Int,
     refresh_token: ForProvider,
-    identity: Identity,
-    evidence: Evidence,
+    identity: Redacted(Identity),
+    evidence: Redacted(Evidence),
     scopes: List(String),
   )
 }
@@ -716,7 +724,8 @@ pub fn reserve(
   provider: String,
   hold: Hold,
 ) -> Reservation {
-  let Ticket(reference:, revision:) = ticket
+  let Ticket(reference: hidden, revision:) = ticket
+  let reference = redacted.reveal(hidden)
   use entry, version <- transition(
     custody,
     reference,
@@ -731,14 +740,14 @@ pub fn reserve(
     Ok(refresh_token) -> {
       let dispatch =
         Dispatch(
-          reference:,
+          reference: hidden,
           provider:,
           dispatch_id: secure.random_token(18),
           version:,
           revision: entry.revision,
           refresh_token: refresh_token_for_provider(refresh_token),
-          identity: entry.identity,
-          evidence: entry.evidence,
+          identity: redacted.new(entry.identity),
+          evidence: redacted.new(entry.evidence),
           scopes: entry.tokens.scopes,
         )
       let held = Held(dispatch_id: dispatch.dispatch_id, until: hold.until)
@@ -777,7 +786,7 @@ pub fn report(
   dispatch: Dispatch,
   outcome: Outcome(Fresh, unused),
 ) -> Reported {
-  let reference = dispatch.reference
+  let reference = redacted.reveal(dispatch.reference)
   use entry, version <- transition(
     custody,
     reference,
@@ -835,11 +844,11 @@ pub type Abandoned {
 pub fn abandon(
   custody: Custody,
   dispatch: Dispatch,
-  new_refresh_token: Option(ForProvider),
+  brought: Brought,
 ) -> Abandoned {
   use entry, _ <- transition(
     custody,
-    dispatch.reference,
+    redacted.reveal(dispatch.reference),
     dispatch.provider,
     attempts,
     fn(error) {
@@ -853,9 +862,9 @@ pub fn abandon(
     False -> Unchanged(fn(_) { WasSaved })
     True ->
       Save(
-        Entry(..entry, refresh: case new_refresh_token {
-          Some(_) -> Spent(Uncertain(quarantine.lost()))
-          None -> Ready
+        Entry(..entry, refresh: case brought {
+          NewRefreshToken(_) -> Spent(Uncertain(quarantine.lost()))
+          OnlyAccessToken(..) -> Ready
         }),
         answer: fn(_) { NotSaved },
         unknown: SaveUnknown,
