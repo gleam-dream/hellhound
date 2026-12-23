@@ -24,30 +24,9 @@ Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git 
 Release 0.2.3 accepts `hellhound >= 0.4.0 and < 0.6.0`,
 `sinal >= 0.2.0 and < 0.4.0` and `http_gun >= 0.4.0 and < 0.6.0`, so an
 application still on Hellhound 0.4 can use it with
-`hellhound = ">= 0.4.0 and < 0.5.0"`. Release 0.2.2 requires HTTP Gun below 0.5.0:
-move to `hellhound_postgres-v0.2.3` before or together with HTTP Gun 0.5. Release
-0.2.1 requires Hellhound below 0.5.0 and Sinal below 0.3.0: move to 0.2.3 before
-or together with Hellhound 0.5 or Sinal 0.3. The adapter's API, schema and record
-format are the same in all three releases.
-
-### Upgrading from 0.2.0 to Hellhound 0.4
-
-Release 0.2.0 requires Hellhound 0.3; releases 0.2.1 through 0.2.3 accept
-Hellhound 0.4. Change the `hellhound` and `hellhound_postgres` lines together: the
-adapter to the value in the block above, and `hellhound` to
-`">= 0.4.0 and < 0.5.0"` or, with the
-[0.5 migration](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md),
-to the value in the block above.
-
-Then delete every call to `config.with_transaction_store`: Hellhound 0.4 keeps
-pending logins in sealed browser cookies and writes none to a store. Keep
-`config.with_custody_store(records)` and `config.with_sealing_key(key)`. The
-schema and the custody record format are unchanged, so installed sessions
-survive. Rows of pending logins that 0.3 wrote are no longer read: the session
-sweeper deletes them once they expire when the transaction store was the custody
-store; when it was a separate table or schema, drop it one login lifetime after
-the upgrade. The [Hellhound migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md#postgresql-adapter)
-covers the rest of the upgrade.
+`hellhound = ">= 0.4.0 and < 0.5.0"`. The
+[migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md)
+states what earlier adapter releases accept and how to upgrade from them.
 
 ## Configure the store
 

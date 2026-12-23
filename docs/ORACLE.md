@@ -132,10 +132,8 @@ conformance-driver and fixture-lifecycle gate checks.
 
 ## Receipts
 
-| Receipt                                                   | Contents                                                                                                                                                                                           |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`evidence/conformance/`](evidence/conformance/README.md) | [Historical summary](https://github.com/gleam-dream/hellhound/blob/4033c7885215c73661b717ca8d93938bdc95169c/docs/evidence/conformance/summary.json), the outcomes of the native backend's last run |
-
+The [historical conformance summary](https://github.com/gleam-dream/hellhound/blob/4033c7885215c73661b717ca8d93938bdc95169c/docs/evidence/conformance/summary.json)
+records the outcomes of the native backend's last run. It is not a validation gate.
 The conformance run log, the removed backend's receipts, the browser journey
 receipts and the raw logs of the HTTP Gun adoption experiment (ADR 0002) are
 retained in repository history at commit `afd4f25`.
