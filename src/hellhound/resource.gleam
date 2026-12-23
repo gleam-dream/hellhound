@@ -79,7 +79,9 @@
 //// itself, so leave `with_required_scopes` unset. The
 //// [Relay recipe](https://github.com/gleam-dream/hellhound/blob/main/relay_consumer/src/recipe.gleam)
 //// holds this verifier and the introspection variant for opaque tokens or
-//// immediate revocation; it is compiled and tested against Relay.
+//// immediate revocation; it is compiled and tested against Relay. The link
+//// shows the `main` branch: for a release, open the same file at the tag
+//// `v<version>`.
 
 import gleam/bit_array
 import gleam/dynamic.{type Dynamic}
