@@ -27,7 +27,6 @@
           settings.global.excludes = [
             "**/*.pdf"
             ".render/**"
-            "test/integration/oidcc_records.hrl" # Pinned oracle record declarations.
             "test_negative/**" # Deliberately invalid compiler fixtures.
           ];
           programs.gleam.enable = true;

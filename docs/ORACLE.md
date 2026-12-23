@@ -16,17 +16,17 @@ resolution or fixture pin.
 
 ## References
 
-| Reference                              | Role                                                                                                              | Upstream                                          | Pin                                                                                                                                                                                                        |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OpenID Foundation RP conformance suite | Selected relying-party plans (Basic, Config, Form Post, refresh, RP logout, third-party initiation)               | <https://gitlab.com/openid/conformance-suite>     | `release-v5.3.1`, revision `440eec8bac7b12b7389d7ca9cbc459b53507a443` (MIT); compose pins in `test/conformance/`                                                                                           |
-| oidcc (test-only)                      | Differential oracle for protocol decisions                                                                        | <https://github.com/erlef/oidcc>                  | `== 3.9.0`; tag `v3.9.0` at `aa212d52d0140addf057c34917b734647401b34e`, annotated tag `e5bad400ecb538bc0d826d54516fd7ee3b1cb2a8` (Apache-2.0); record declarations in `test/integration/oidcc_records.hrl` |
-| oidcc conformance harness              | Upstream harness the differential corpus follows                                                                  | upstream location not retained in this repository | revision `b632d9745b9490229ebca004b4df9928e1457d51` (Apache-2.0)                                                                                                                                           |
-| Keycloak                               | Browser login, races, rotating refresh, revoked sessions, a removed realm role absent from the refreshed ID token | <https://www.keycloak.org>                        | `quay.io/keycloak/keycloak:26.7.5`, digest `sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85`                                                                                       |
-| node-oidc-provider                     | Scriptable provider: forged and changed claims, transport cases, comparison with oidcc                            | <https://github.com/panva/node-oidc-provider>     | `oidc-provider` 9.12.2 with `jose` 6.2.12 (lock: `test/providers/node-oidc/package-lock.json`)                                                                                                             |
-| Dex                                    | Particular interoperability contract                                                                              | <https://github.com/dexidp/dex>                   | `ghcr.io/dexidp/dex:v2.45.1@sha256:8499afd690c437f52301efd2b05b2455da5bd2dfc20332cd697dc9937f808462`                                                                                                       |
-| Hydra                                  | Particular interoperability contract                                                                              | <https://github.com/ory/hydra>                    | `oryd/hydra:v26.2.0@sha256:ff67c7fb5f95074fa53374d41151713554960504b340cd3f95b09e65deaea2a9`                                                                                                               |
-| erlang-jose (test-only)                | Signs scripted provider tokens and independently verifies standalone assertions                                   | <https://github.com/potatosalad/erlang-jose>      | `== 1.11.13`; upstream security and OTP 29 fixes (ADR 0022)                                                                                                                                                |
-| Legacy JOSE vector inventory           | Token and key parsing; corpus/runner inventory remains unverified                                                 | RFC 7515, 7517, 7520; Project Wycheproof          | previous broad retained-vector claim requires a named input and runner                                                                                                                                     |
+| Reference                              | Role                                                                                                              | Upstream                                          | Pin                                                                                                                                           |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenID Foundation RP conformance suite | Selected relying-party plans (Basic, Config, Form Post, refresh, RP logout, third-party initiation)               | <https://gitlab.com/openid/conformance-suite>     | `release-v5.3.1`, revision `440eec8bac7b12b7389d7ca9cbc459b53507a443` (MIT); compose pins in `test/conformance/`                              |
+| oidcc (test-only)                      | Differential oracle for protocol decisions                                                                        | <https://github.com/erlef/oidcc>                  | `== 3.9.0`; tag `v3.9.0` at `aa212d52d0140addf057c34917b734647401b34e`, annotated tag `e5bad400ecb538bc0d826d54516fd7ee3b1cb2a8` (Apache-2.0) |
+| oidcc conformance harness              | Upstream harness the differential corpus follows                                                                  | upstream location not retained in this repository | revision `b632d9745b9490229ebca004b4df9928e1457d51` (Apache-2.0)                                                                              |
+| Keycloak                               | Browser login, races, rotating refresh, revoked sessions, a removed realm role absent from the refreshed ID token | <https://www.keycloak.org>                        | `quay.io/keycloak/keycloak:26.7.5`, digest `sha256:37dbaf6f0722c9ec246335f36e1ef8b2e6cb960f7c27e0d8c615121a3d475a85`                          |
+| node-oidc-provider                     | Scriptable provider: forged and changed claims, transport cases, comparison with oidcc                            | <https://github.com/panva/node-oidc-provider>     | `oidc-provider` 9.12.2 with `jose` 6.2.12 (lock: `test/providers/node-oidc/package-lock.json`)                                                |
+| Dex                                    | Particular interoperability contract                                                                              | <https://github.com/dexidp/dex>                   | `ghcr.io/dexidp/dex:v2.45.1@sha256:8499afd690c437f52301efd2b05b2455da5bd2dfc20332cd697dc9937f808462`                                          |
+| Hydra                                  | Particular interoperability contract                                                                              | <https://github.com/ory/hydra>                    | `oryd/hydra:v26.2.0@sha256:ff67c7fb5f95074fa53374d41151713554960504b340cd3f95b09e65deaea2a9`                                                  |
+| erlang-jose (test-only)                | Signs scripted provider tokens and independently verifies standalone assertions                                   | <https://github.com/potatosalad/erlang-jose>      | `== 1.11.13`; upstream security and OTP 29 fixes (ADR 0022)                                                                                   |
+| Legacy JOSE vector inventory           | Token and key parsing; corpus/runner inventory remains unverified                                                 | RFC 7515, 7517, 7520; Project Wycheproof          | previous broad retained-vector claim requires a named input and runner                                                                        |
 
 ## Standalone assertion and exchange evidence
 
@@ -63,16 +63,11 @@ Runtime JOSE is gose and kryptos and runtime HTTPS is HTTP Gun. oidcc, erlang-jo
 and telemetry_registry are development oracles; an application does not install
 them by using Hellhound.
 
-No upstream oracle input is committed except one header. `scripts/conformance-suite`
+No upstream oracle input is committed. `scripts/conformance-suite`
 fetches the suite's `docker-compose-prebuilt.yml` at tag `release-v5.3.1` from
 <https://gitlab.com/openid/conformance-suite/-/raw/release-v5.3.1/docker-compose-prebuilt.yml>
 into `build/oracle-inputs/` and stops unless its sha256 is
-`c80e417b2a0c735e595dd49e6cd95fc43a75b692389016ddb863c4539e41d330`. The
-oidcc 3.9.0 record declarations that the raw probes compile against stay in
-`test/integration/oidcc_records.hrl`. Every project that depends on Hellhound by
-path compiles those probes without the oidcc development dependency, so an
-`-include_lib` of oidcc's own headers would force oidcc and its JOSE oracle
-into each consumer. Container images are pulled by the digests above.
+`c80e417b2a0c735e595dd49e6cd95fc43a75b692389016ddb863c4539e41d330`. Container images are pulled by the digests above.
 
 ## What each comparison establishes
 
@@ -100,6 +95,14 @@ policy confers certification.
 - Hellhound is deliberately stricter than the oracle in three recorded cases: exact
   access-token audience, a required ID token, and refresh handling. These
   differences are the expected outcome, not failures.
+- Until December 2026 two probes called raw oidcc 3.9.0 against the pinned Keycloak
+  and node-oidc-provider without running Hellhound (ADR 0032). What they recorded
+  that still explains a Hellhound rule: oidcc refuses a refresh response without an
+  ID token, although the provider has already rotated the refresh token, and it
+  accepts a refreshed ID token whose `nonce` or `auth_time` changed. Keycloak
+  revokes the tokens of a code that is exchanged twice, ends the session when a
+  rotated refresh token is reused, and returns an ID token on refresh even when the
+  requested scope drops `openid`.
 - The advisory-query control found oidcc `GHSA-mj35-2rgf-cv8p` but missed
   `GHSA-533g-4vf3-xwrj`, so an empty advisory query is weak evidence. The oidcc
   tag signature was not verified locally because its key was absent.

@@ -1,7 +1,7 @@
 %% Test support exposed to Gleam tests.
 -module(hellhound_test_support_ffi).
 
--export([mint/3, rsa_jwk/2, jwk_with/3, mailbox_size/0, client_private_jwk/0, adapter_request/2, server_start/2, server_url/2, server_requests/1, server_stop/1, ca_der/0, worker_kill/1, worker_alive/1, atom_count/0, process_count/0, form_login/3, print/1, node_reset/0, node_next/2, node_log/0, fixture_http/5, clock_new/1, clock_set/2, clock_read/1, provider_start/1, ca_pem/0, keycloak_login/3, authorize/2, visit/1, count_reset/0, count/1, handle/4, pki_file/1, spawn_collect/2, released_publish/6]).
+-export([mint/3, rsa_jwk/2, jwk_with/3, mailbox_size/0, client_private_jwk/0, server_start/2, server_url/2, server_requests/1, server_stop/1, ca_der/0, worker_kill/1, worker_alive/1, atom_count/0, process_count/0, form_login/3, print/1, node_reset/0, node_next/2, node_log/0, fixture_http/5, clock_new/1, clock_set/2, clock_read/1, provider_start/1, ca_pem/0, keycloak_login/3, authorize/2, visit/1, count_reset/0, count/1, handle/4, pki_file/1, spawn_collect/2, released_publish/6]).
 
 ca_pem() -> pki_file(<<"ca.pem">>).
 
@@ -223,18 +223,8 @@ canned(signed_content_length) -> fun(_) -> {raw, <<"HTTP/1.1 200 OK\r\ncontent-l
 canned(control_in_header) -> fun(_) -> {raw, <<"HTTP/1.1 200 OK\r\nx-a: a", 1, "b\r\ncontent-length: 2\r\n\r\nok">>} end;
 canned(signed_chunk_size) -> fun(_) -> {raw, <<"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n+2\r\nok\r\n0\r\n\r\n">>} end;
 canned(gzip) -> fun(_) -> {respond, 200, [{<<"content-encoding">>, <<"gzip">>}], <<"xx">>} end;
-canned(error_body) -> fun(_) -> {respond, 400, [{<<"content-type">>, <<"application/json">>}], <<"{\"error\":\"invalid_grant\",\"error_description\":\"SECRET-TEXT\"}">>} end;
-canned(html_error) -> fun(_) -> {respond, 500, [{<<"content-type">>, <<"text/html">>}], <<"<html>SECRET</html>">>} end;
-canned(bad_json) -> fun(_) -> {respond, 200, [{<<"content-type">>, <<"application/json">>}], <<"{\"access_token\":\"SECRET\"">>} end;
 canned(truncated) -> fun(_) -> {raw, <<"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nshort">>} end;
 canned(bad_status) -> fun(_) -> {raw, <<"NOT HTTP\r\n\r\n">>} end.
-
-%% Call an oidcc adapter term the way oidcc does; summarise the result.
-adapter_request({Module, Config}, Url) ->
-    case Module:request(get, {binary_to_list(Url), [{"accept", "application/json"}]}, [{timeout, 5000}], [{body_format, binary}], Config) of
-        {ok, {{_, Status, _}, _Headers, Body}} -> {Status, Body};
-        {error, {hellhound_transport, Stage, Class}} -> iolist_to_binary([atom_to_list(Stage), ":", atom_to_list(Class)])
-    end.
 
 %% A disposable P-256 private JWK (JSON) for private_key_jwt tests.
 client_private_jwk() ->
