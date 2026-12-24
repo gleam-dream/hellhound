@@ -15,7 +15,7 @@
 - `nix fmt`: formats the whole repo via treefmt (`gleam format`, `nixfmt`, `prettier`).
 - `lefthook`: pre-commit hook formats staged files and re-stages them.
 - `nix flake check`: fails iff the tree is not formatted (plus any existing checks).
-- Published sibling packages (Sinal, HTTP Gun, Relay, JSON Blueprint) use Hex version requirements, and each `manifest.toml` is the lock. The PostgreSQL adapter also consumes released Hellhound from Hex. Update one with `gleam deps update <package>`; no workflow or script moves a dependency (ADRs 0015 and 0020).
+- Published sibling packages (Sinal, HTTP Gun, Relay, JSON Blueprint) use Hex version requirements, and each `manifest.toml` is the lock. The PostgreSQL adapter also consumes released Hellhound from Hex, with one exception: until 0.6.0 is released, it builds against the core in this repository by path (ADR 0034). Update one with `gleam deps update <package>`; no workflow or script moves a dependency (ADRs 0015 and 0020).
 - Oracle inputs are fetched at run time into `build/oracle-inputs/` and checked against a recorded digest; the one committed exception is `test/integration/oidcc_records.hrl` (`docs/ORACLE.md`).
 
 ## Gates and tests
@@ -36,6 +36,7 @@
 - `nix run github:gleam-dream/.github#release -- <version>` opens the version-bump pull request from a clean, current `main`. It never tags and never publishes. Nix supplies every tool it calls.
 - After the merge, tag the merge commit `v<version>` and push the tag. The `Release` workflow uploads the package to Hex, where it stays staged.
 - Staged publishing is on for this package on hex.pm, so a release becomes public only when a Hex maintainer approves it there with a second factor. If that setting is ever turned off, a pushed tag publishes at once; never push a release tag while it is off. An agent stops after pushing the tag and reports whether the release waits for approval or is public.
+- The PostgreSQL adapter is released after the core, with its own tag `hellhound_postgres-v<version>`, because applications install it from Git. Before that tag, publish the core, set the adapter's `hellhound` requirement to the Hex range and update its manifest. Never tag a commit whose adapter requires `hellhound` by path: an application that installs it gets the core of that commit in place of the release, and no error says so.
 - Push a release tag only on an explicit request that names the version. The steps and the way to undo a release are in the [shared workflow's README](https://github.com/gleam-dream/.github#publishing-a-package-to-hex).
 
 ## References
