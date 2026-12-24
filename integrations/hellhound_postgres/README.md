@@ -21,12 +21,15 @@ hellhound_postgres = { git = "https://github.com/gleam-dream/hellhound.git", ref
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
 
-The adapter accepts `hellhound >= 0.4.0 and < 0.6.0`, so an application still on
+Release 0.2.3 accepts `hellhound >= 0.4.0 and < 0.6.0`, so an application still on
 Hellhound 0.4 can use it with `hellhound = ">= 0.4.0 and < 0.5.0"`. Hellhound's own
 requirements decide which Sinal and HTTP Gun versions fit; release 0.2.3 also limits
 them to `sinal >= 0.2.0 and < 0.4.0` and `http_gun >= 0.4.0 and < 0.6.0`. The
 [migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md)
 states what earlier adapter releases accept and how to upgrade from them.
+
+On `main` the adapter is built against the unreleased Hellhound beside it. Install a
+release tag, not `main`.
 
 ## Configure the store
 

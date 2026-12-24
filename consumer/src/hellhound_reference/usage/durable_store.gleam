@@ -42,12 +42,10 @@ pub fn with_durable_store(
 
 // snips-end: durable-store
 
-/// The conditional write: `Absent` inserts, `AtVersion` replaces, and
-/// `AtVersionBefore` replaces only before a validity deadline. A refusal
-/// leaves the record unchanged, and a version conflict outranks expiry.
+/// The conditional write: `Absent` inserts and `AtVersion` replaces. A refusal
+/// leaves the record unchanged.
 pub fn conditional_writes() -> Nil {
   let records = testing.memory_store()
-  let past = timestamp.from_unix_seconds(1_000_000)
   let future = timestamp.from_unix_seconds(4_000_000_000)
   let record = fn(version, bytes) {
     store.Record(key: "usage", version:, expires_at: future, sealed: bytes)
@@ -59,15 +57,7 @@ pub fn conditional_writes() -> Nil {
     == Ok(store.Written)
   assert store.put(records, record(3, <<4>>), store.AtVersion(1))
     == Ok(store.VersionConflict)
-  // The version matches but the validity deadline has passed.
-  assert store.put(records, record(3, <<5>>), store.AtVersionBefore(2, past))
-    == Ok(store.DeadlineElapsed)
-  // A stale version is a conflict even when the deadline has also passed.
-  assert store.put(records, record(3, <<6>>), store.AtVersionBefore(1, past))
-    == Ok(store.VersionConflict)
   assert store.get(records, "usage") == Ok(Some(record(2, <<3>>)))
-  assert store.put(records, record(3, <<7>>), store.AtVersionBefore(2, future))
-    == Ok(store.Written)
   Nil
 }
 

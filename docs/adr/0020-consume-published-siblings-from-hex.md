@@ -2,6 +2,8 @@
 
 <a id="adr-0020"></a>
 
+> **Exception in [ADR 0034](0034-the-store-has-two-write-conditions.md):** until Hellhound 0.6 is released, the PostgreSQL adapter depends on the core in this repository by path.
+
 ## Decision
 
 Use Hex version requirements for published Sinal, HTTP Gun, Relay and JSON

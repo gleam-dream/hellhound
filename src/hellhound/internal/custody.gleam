@@ -287,8 +287,7 @@ fn transition(
               )
             Ok(store.VersionConflict) -> conflict
             Error(store.StoreUnavailable) -> failure(Unavailable)
-            // An expiry refusal on an unguarded write violates the adapter contract.
-            Ok(store.DeadlineElapsed) | Error(_) -> unknown
+            Error(_) -> unknown
           }
       }
     }
@@ -363,7 +362,7 @@ pub fn install(custody: Custody, command: Install) -> InstallReply {
             Ok(None) -> InstallUnknown
             Error(_) -> InstallUnknown
           }
-        Ok(store.DeadlineElapsed) | Error(_) -> InstallUnknown
+        Error(_) -> InstallUnknown
       }
     }
   }

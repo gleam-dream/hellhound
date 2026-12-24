@@ -317,49 +317,41 @@ pub fn two_clients_share_one_rotating_refresh_through_postgres_test() -> Nil {
   testing.requests(provider).rejected_refresh_grants |> should.equal(0)
 }
 
-// Observe PostgreSQL's lock graph, then release the holder across the deadline.
+// Observe PostgreSQL's lock graph, then release the holder.
 type LockedChange {
-  KeepRecord
   ChangeVersion
   DeleteRecord
-  ReleaseBeforeDeadline
 }
 
-pub fn guarded_write_expiring_during_row_lock_is_refused_test() -> Nil {
-  guarded_after_lock(KeepRecord)
+pub fn a_version_changed_during_the_row_lock_is_a_conflict_test() -> Nil {
+  replace_after_lock(ChangeVersion)
 }
 
-pub fn changed_version_precedes_elapsed_deadline_after_lock_test() -> Nil {
-  guarded_after_lock(ChangeVersion)
+pub fn a_row_deleted_during_the_row_lock_is_a_conflict_test() -> Nil {
+  replace_after_lock(DeleteRecord)
 }
 
-pub fn missing_row_precedes_elapsed_deadline_after_lock_test() -> Nil {
-  guarded_after_lock(DeleteRecord)
-}
-
-pub fn guarded_write_released_before_deadline_succeeds_test() -> Nil {
-  guarded_after_lock(ReleaseBeforeDeadline)
-}
-
-fn guarded_after_lock(change: LockedChange) -> Nil {
+/// A replacement that waits for a row lock is decided by the row as the lock
+/// holder left it.
+fn replace_after_lock(change: LockedChange) -> Nil {
   use name <- database
-  let config = hellhound_postgres.config(name)
   let assert Ok(adapter) =
     hellhound_postgres.new(hellhound_postgres.with_timeouts(
-      config,
+      hellhound_postgres.config(name),
       statement_ms: 6000,
       lock_ms: 5000,
     ))
   let records = hellhound_postgres.records(adapter)
   let original =
-    store.Record(
-      "deadline-lock",
-      1,
-      timestamp.from_unix_seconds(4_000_000_000),
-      <<1>>,
-    )
+    store.Record("locked", 1, timestamp.from_unix_seconds(4_000_000_000), <<1>>)
   store.put(records, original, store.Absent) |> should.equal(Ok(store.Written))
-  let replacement = store.Record(..original, version: 2, sealed: <<2>>)
+  let #(sql, stored) = case change {
+    ChangeVersion -> #(
+      "UPDATE hellhound.records SET version = 3 WHERE key = $1",
+      Some(store.Record(..original, version: 3)),
+    )
+    DeleteRecord -> #("DELETE FROM hellhound.records WHERE key = $1", None)
+  }
   let locked = process.new_subject()
   let finished = process.new_subject()
   let _ =
@@ -367,63 +359,31 @@ fn guarded_after_lock(change: LockedChange) -> Nil {
       let release = process.new_subject()
       let assert Ok(Nil) =
         pog.transaction(pog.named_connection(name), fn(db) {
-          let assert Ok(row) =
-            pog.query(
-              "SELECT pg_backend_pid() FROM hellhound.records WHERE key = $1 FOR UPDATE",
-            )
+          // The change takes the row lock and holds it until the commit.
+          let assert Ok(_) =
+            pog.query(sql)
             |> pog.parameter(pog.text(original.key))
+            |> pog.execute(db)
+          let assert Ok(row) =
+            pog.query("SELECT pg_backend_pid()")
             |> pog.returning(decode.field(0, decode.int, decode.success))
             |> pog.execute(db)
           let assert [pid] = row.rows
           process.send(locked, #(pid, release))
           let assert Ok(Nil) = process.receive(release, 7000)
-          let mutation = case change {
-            KeepRecord | ReleaseBeforeDeadline -> None
-            ChangeVersion ->
-              Some("UPDATE hellhound.records SET version = 3 WHERE key = $1")
-            DeleteRecord -> Some("DELETE FROM hellhound.records WHERE key = $1")
-          }
-          case mutation {
-            None -> Nil
-            Some(sql) -> {
-              let assert Ok(_) =
-                pog.query(sql)
-                |> pog.parameter(pog.text(original.key))
-                |> pog.execute(db)
-              Nil
-            }
-          }
           Ok(Nil)
         })
       process.send(finished, Nil)
     })
   let assert Ok(#(blocker, release)) = process.receive(locked, 5000)
   use <- exception.defer(fn() { process.send(release, Nil) })
-  let seconds_ahead = case change {
-    ReleaseBeforeDeadline -> 60
-    KeepRecord | ChangeVersion | DeleteRecord -> 2
-  }
-  let assert Ok(time) =
-    pog.query(
-      "SELECT floor(EXTRACT(EPOCH FROM clock_timestamp()))::bigint + $1",
-    )
-    |> pog.parameter(pog.int(seconds_ahead))
-    |> pog.returning(decode.field(0, decode.int, decode.success))
-    |> pog.execute(pog.named_connection(name))
-  let assert [deadline_seconds] = time.rows
   let completed = process.new_subject()
   let _ =
     process.spawn(fn() {
+      let replacement = store.Record(..original, version: 2, sealed: <<2>>)
       process.send(
         completed,
-        store.put(
-          records,
-          replacement,
-          store.AtVersionBefore(
-            1,
-            timestamp.from_unix_seconds(deadline_seconds),
-          ),
-        ),
+        store.put(records, replacement, store.AtVersion(1)),
       )
     })
   await_database(
@@ -439,40 +399,10 @@ fn guarded_after_lock(change: LockedChange) -> Nil {
     },
     400,
   )
-  let assert Ok(while_blocked) =
-    pog.query("SELECT EXTRACT(EPOCH FROM clock_timestamp()) < $1")
-    |> pog.parameter(pog.int(deadline_seconds))
-    |> pog.returning(decode.field(0, decode.bool, decode.success))
-    |> pog.execute(pog.named_connection(name))
-  while_blocked.rows |> should.equal([True])
-  case change {
-    ReleaseBeforeDeadline -> Nil
-    KeepRecord | ChangeVersion | DeleteRecord ->
-      await_database(
-        fn() {
-          let assert Ok(time) =
-            pog.query("SELECT EXTRACT(EPOCH FROM clock_timestamp()) >= $1")
-            |> pog.parameter(pog.int(deadline_seconds))
-            |> pog.returning(decode.field(0, decode.bool, decode.success))
-            |> pog.execute(pog.named_connection(name))
-          time.rows == [True]
-        },
-        400,
-      )
-  }
   process.send(release, Nil)
   let assert Ok(Nil) = process.receive(finished, 5000)
-  let assert Ok(outcome) = process.receive(completed, 5000)
-  let #(expected, stored) = case change {
-    KeepRecord -> #(store.DeadlineElapsed, Some(original))
-    ChangeVersion -> #(
-      store.VersionConflict,
-      Some(store.Record(..original, version: 3)),
-    )
-    DeleteRecord -> #(store.VersionConflict, None)
-    ReleaseBeforeDeadline -> #(store.Written, Some(replacement))
-  }
-  outcome |> should.equal(Ok(expected))
+  process.receive(completed, 5000)
+  |> should.equal(Ok(Ok(store.VersionConflict)))
   store.get(records, original.key) |> should.equal(Ok(stored))
 }
 
