@@ -155,12 +155,17 @@ pub fn refresh_wait_is_bounded_test() {
   support.provider_stop(provider)
 }
 
+/// An answer without a refresh token, or with an empty one, keeps the old one.
 pub fn omitted_refresh_token_is_retained_test() {
+  use behaviour <- list.each([
+    support.DropRefreshToken,
+    support.TokenField("refresh_token", ""),
+  ])
   let provider = support.provider_start(support.Standard)
   let client = start(settings(provider))
   let session = logged_in(provider, client)
   let original = refresh_token_of(provider)
-  support.script(provider, support.Refresh(original), support.DropRefreshToken)
+  support.script(provider, support.Refresh(original), behaviour)
   let assert Ok(refreshed) = hellhound.refresh(client, session)
   // Custody retained the original token, which the provider still accepts.
   let assert Ok(_) = hellhound.refresh(client, refreshed.session)
@@ -210,6 +215,7 @@ pub fn uncertain_and_invalid_refresh_outcomes_quarantine_test() {
     #(support.Close, "provider"),
     #(support.MalformedJson, "RefreshResponseMalformed"),
     #(support.OmitAccessToken, "RefreshResponseMalformed"),
+    #(support.TokenField("access_token", ""), "RefreshResponseMalformed"),
     // Tokens Hellhound cannot use as Bearer tokens, or a negative lifetime.
     #(support.TokenField("token_type", "DPoP"), "RefreshResponseMalformed"),
     #(support.TokenIntField("expires_in", -5), "RefreshResponseMalformed"),

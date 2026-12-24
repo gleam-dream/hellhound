@@ -30,6 +30,7 @@ import hellhound/internal/redacted.{type Redacted}
 import hellhound/internal/transport
 import hellhound/internal/trust
 import hellhound/telemetry.{type Evidence, type TransportReason}
+import http_gun/destination
 import sinal/correlation.{type Correlation}
 
 pub type Options {
@@ -96,10 +97,10 @@ pub fn new(options: Options) -> Result(Client, ConfigError) {
   use _ <- result.try(case options.allowed_hosts {
     None -> Ok(Nil)
     Some(hosts) ->
-      case list.all(hosts, valid_host) {
-        True -> Ok(Nil)
-        False -> Error(InvalidHost)
-      }
+      destination.only_hosts(destination.default(), hosts)
+      |> destination.validate
+      |> result.replace(Nil)
+      |> result.replace_error(InvalidHost)
   })
   use trust <- result.try(case options.trust {
     config.SystemTrust -> Ok(transport.SystemTrust)
@@ -122,21 +123,6 @@ pub fn new(options: Options) -> Result(Client, ConfigError) {
       allow_private: options.destinations == config.AllowPrivateNetwork,
     )
   Ok(Client(policy, pool))
-}
-
-fn valid_host(host: String) -> Bool {
-  case uri.parse("https://" <> host) {
-    Ok(uri.Uri(
-      host: Some(parsed),
-      userinfo: None,
-      port: None,
-      path: "",
-      query: None,
-      fragment: None,
-      ..,
-    )) -> parsed == host && host != ""
-    _ -> False
-  }
 }
 
 /// The application owns the returned child's supervisor and shutdown.
