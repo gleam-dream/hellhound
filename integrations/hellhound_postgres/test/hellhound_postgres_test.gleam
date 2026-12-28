@@ -266,6 +266,38 @@ pub fn locked_record_times_out_without_overwriting_and_pool_stays_usable_test() 
   |> should.equal(Ok(store.Written))
 }
 
+/// A deferred trigger runs inside the commit. It ends its own connection, so
+/// the adapter sends the commit and never hears how it ended.
+pub fn a_connection_lost_during_the_commit_is_an_unknown_outcome_test() -> Nil {
+  use name <- database
+  let assert Ok(isolated) =
+    hellhound_postgres.new(
+      hellhound_postgres.config(name)
+      |> hellhound_postgres.with_schema("lost_commit"),
+    )
+  let assert Ok(Nil) = hellhound_postgres.initialize(isolated)
+  let assert Ok(_) =
+    pog.query(
+      "CREATE FUNCTION lost_commit.end_connection() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NULL; END $$",
+    )
+    |> pog.execute(pog.named_connection(name))
+  let assert Ok(_) =
+    pog.query(
+      "CREATE CONSTRAINT TRIGGER end_connection AFTER INSERT
+      ON lost_commit.records DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW EXECUTE FUNCTION lost_commit.end_connection()",
+    )
+    |> pog.execute(pog.named_connection(name))
+  store.put(
+    hellhound_postgres.records(isolated),
+    store.Record("lost", 1, timestamp.from_unix_seconds(0), <<42>>),
+    store.Absent,
+  )
+  |> should.equal(Error(store.StoreOutcomeUnknown))
+}
+
 pub fn two_clients_share_one_rotating_refresh_through_postgres_test() -> Nil {
   use name <- database
   let assert Ok(provider) =
