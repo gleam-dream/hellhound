@@ -5,7 +5,7 @@
 | [One setting for the sealing keys](#one-setting-for-the-sealing-keys)         | Applications that call `config.with_previous_sealing_keys` |
 | [Stores have two write conditions](#stores-have-two-write-conditions)         | Applications with their own store adapter                  |
 | [Two login errors that never occurred](#two-login-errors-that-never-occurred) | Applications that match on every `IdentityProblem`         |
-| [PostgreSQL adapter 0.2.4](#postgresql-adapter-024)                           | Applications that use `hellhound_postgres`                 |
+| [PostgreSQL adapter 0.3.0](#postgresql-adapter-030)                           | Applications that use `hellhound_postgres`                 |
 
 ## One setting for the sealing keys
 
@@ -84,9 +84,9 @@ If your own code used the timed write for records of its own, keep that query in
 
 **What to do.** Delete their branches. `RefreshedSubjectMismatch` and `UserinfoSubjectMismatch`, which do occur, are unchanged.
 
-## PostgreSQL adapter 0.2.4
+## PostgreSQL adapter 0.3.0
 
-`hellhound_postgres` 0.2.3 requires Hellhound below 0.6.0, so it cannot be resolved with Hellhound 0.6. Release 0.2.4 is the first that accepts it, and it accepts nothing older. Move to both together. The adapter's API, schema and record format are unchanged.
+`hellhound_postgres` 0.2.3 requires Hellhound below 0.6.0, so it cannot be resolved with Hellhound 0.6. Release 0.3.0 is the first that accepts it, and it accepts nothing older. Move to both together. The adapter's API, schema and record format are unchanged.
 
 # Migrating from Hellhound 0.4 to 0.5
 
