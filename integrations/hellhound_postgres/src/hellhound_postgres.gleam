@@ -95,22 +95,22 @@ pub fn initialize(adapter: Adapter) -> Result(Nil, Error) {
         "SELECT true FROM (SELECT pg_advisory_xact_lock(hashtextextended($1, 0))) locked",
       )
       |> pog.parameter(pog.text("hellhound_postgres:" <> adapter.config.schema))
-      |> execute(db, DatabaseOutcomeUnknown),
+      |> execute(db),
     )
     use _ <- result.try(
       pog.query("CREATE SCHEMA IF NOT EXISTS " <> adapter.schema)
-      |> execute(db, DatabaseOutcomeUnknown),
+      |> execute(db),
     )
     use _ <- result.try(
       pog.query("CREATE TABLE IF NOT EXISTS " <> adapter.schema <> ".format (
         singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
         version integer NOT NULL)")
-      |> execute(db, DatabaseOutcomeUnknown),
+      |> execute(db),
     )
     use _ <- result.try(
       pog.query("INSERT INTO " <> adapter.schema <> ".format(version)
         VALUES (1) ON CONFLICT(singleton) DO NOTHING")
-      |> execute(db, DatabaseOutcomeUnknown),
+      |> execute(db),
     )
     use Nil <- result.try(check_version(adapter, db))
     list.try_each(
@@ -127,7 +127,7 @@ pub fn initialize(adapter: Adapter) -> Result(Nil, Error) {
       ],
       fn(sql) {
         pog.query(sql)
-        |> execute(db, DatabaseOutcomeUnknown)
+        |> execute(db)
         |> result.replace(Nil)
       },
     )
@@ -157,7 +157,7 @@ fn get(
       )
       |> pog.parameter(pog.text(key))
       |> pog.returning(record_decoder())
-      |> execute(db, DatabaseUnavailable),
+      |> execute(db),
     )
     case returned.rows {
       [] -> Ok(None)
@@ -210,11 +210,11 @@ fn write_record(
     None -> query
     Some(version) -> pog.parameter(query, pog.int(version))
   }
-  use returned <- result.try(execute(query, db, DatabaseOutcomeUnknown))
+  use returned <- result.try(execute(query, db))
   case returned.count {
     1 -> Ok(store.Written)
     0 -> Ok(store.VersionConflict)
-    _ -> Error(DatabaseOutcomeUnknown)
+    _ -> Error(DatabaseUnavailable)
   }
 }
 
@@ -228,7 +228,7 @@ fn delete_expired(
       WHERE (expires_seconds, expires_nanoseconds) <= ($1, $2)")
     |> pog.parameter(pog.int(seconds))
     |> pog.parameter(pog.int(nanoseconds))
-    |> execute(db, DatabaseOutcomeUnknown)
+    |> execute(db)
     |> result.map(fn(returned) { returned.count })
   })
   |> result.map_error(store_error)
@@ -256,7 +256,7 @@ fn check_version(adapter: Adapter, db: pog.Connection) -> Result(Nil, Error) {
       <> ".format WHERE singleton FOR SHARE",
     )
     |> pog.returning(decode.field(0, decode.int, decode.success))
-    |> execute(db, DatabaseUnavailable),
+    |> execute(db),
   )
   case returned.rows {
     [1] -> Ok(Nil)
@@ -276,6 +276,8 @@ fn checked(
   })
 }
 
+// `failure` is the answer when the transaction itself failed, also at its
+// commit. An error of `run` is returned once the rollback is confirmed.
 fn transaction(
   adapter: Adapter,
   failure: Error,
@@ -301,7 +303,7 @@ fn transaction(
           |> pog.parameter(
             pog.text(int.to_string(adapter.config.statement_timeout_ms * 2)),
           )
-          |> execute(db, DatabaseUnavailable),
+          |> execute(db),
         )
         run(db)
       })
@@ -313,12 +315,13 @@ fn transaction(
   }
 }
 
+// Nothing is committed while `transaction` runs these, so a failure here is
+// never an unknown outcome.
 fn execute(
   query: pog.Query(a),
   db: pog.Connection,
-  failure: Error,
 ) -> Result(pog.Returned(a), Error) {
-  pog.execute(query, db) |> result.replace_error(failure)
+  pog.execute(query, db) |> result.replace_error(DatabaseUnavailable)
 }
 
 fn store_error(error: Error) -> store.StoreError {

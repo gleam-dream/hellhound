@@ -64,7 +64,7 @@ let config =
 
 - `new` validates configuration without I/O. `initialize` serializes schema setup and rejects unknown formats.
 - The application owns the pool, the sealing keys across restarts and rotation, and the synchronization of database and Hellhound host clocks.
-- The adapter prunes nothing and retries nothing. An uncertain write returns `StoreOutcomeUnknown`.
+- The adapter prunes nothing and retries nothing. A write whose commit was not confirmed returns `StoreOutcomeUnknown`. A write that PostgreSQL rolled back, for example after a lock timeout, returns `StoreUnavailable`: nothing was written.
 - The design's "Optional PostgreSQL integration" section states the write, clock, timeout and format semantics.
 
 Run the adapter's public consumer from the Hellhound repository root:
