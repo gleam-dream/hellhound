@@ -1,12 +1,11 @@
 # Hellhound
 
-> **Hellhound 0.5.0 is a breaking release for resource servers.** Read the [migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md) before you upgrade from 0.4.
+> **Hellhound 0.6.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/hellhound/blob/main/docs/MIGRATION.md) before you upgrade from 0.5.
 >
-> - Depend on `hellhound = ">= 0.5.0 and < 0.6.0"`. Applications that do not use `hellhound/resource` change no code; those that install `hellhound_postgres` also move its ref to `hellhound_postgres-v0.2.3`, because 0.2.1 requires Hellhound below 0.5 and 0.2.2 requires HTTP Gun below 0.5.
-> - Access tokens are checked under a profile: RFC 9068 by default, or `resource.with_profile` with `auth0()`, `okta()`, `entra_id_v1()`, `entra_id_v2()` or `custom`. `allow_any_token_type` is removed.
-> - `resource.Validator` and `resource.AccessClaims` take the token-id type as a parameter, such as `Validator(String)`.
-> - `resource.client_id` returns a `String`, and `resource.jwt_id` is replaced by `resource.token_id`, typed by the profile.
-> - `sinal >= 0.2.0 and < 0.4.0` is accepted; `hellhound_postgres` 0.2.3 is the adapter release for 0.5.
+> - Depend on `hellhound = ">= 0.6.0 and < 0.7.0"`. Applications that install `hellhound_postgres` also move its ref to `hellhound_postgres-v0.3.0`, because 0.2.3 requires Hellhound below 0.6.
+> - `config.with_sealing_keys(current:, previous:)` replaces `config.with_previous_sealing_keys`.
+> - `store.AtVersionBefore` and `store.DeadlineElapsed` are removed. Only an application with its own store adapter uses them.
+> - `hellhound.SubjectMismatch` and `hellhound.EncryptedUnsignedIdToken` are removed. No login could answer them.
 
 [![CI](https://github.com/gleam-dream/hellhound/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/hellhound/actions/workflows/ci.yml)
 [![hellhound on Hex](https://img.shields.io/hexpm/v/hellhound?label=Hex%3A%20hellhound)](https://hex.pm/packages/hellhound)

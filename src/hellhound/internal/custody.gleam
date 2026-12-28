@@ -173,7 +173,7 @@ type Entry {
     created_at: Int,
     last_used_at: Int,
     /// The last eight publications: #(command_id, revision). The receipts of
-    /// nodes that run Hellhound 0.5 on the same store; not read here.
+    /// nodes that run Hellhound 0.6 or older on the same store; not read here.
     publications: List(#(String, Int)),
   )
 }
@@ -1029,7 +1029,7 @@ fn encode(stored: Stored) -> json.Json {
 fn encode_refresh(state: RefreshState) -> json.Json {
   case state {
     Ready -> json.object([#("state", json.string("idle"))])
-    // 0.5 nodes on the same store require `command` and do not compare it.
+    // Nodes on 0.6 or older require `command` and do not compare it.
     Held(dispatch_id:, until:) ->
       json.object([
         #("state", json.string("outstanding")),
@@ -1052,7 +1052,7 @@ fn stored_decoder() -> decode.Decoder(Stored) {
     use _ <- decode.field("ended", decode.bool)
     use provider <- decode.field("provider", decode.string)
     use install <- decode.field("install", decode.string)
-    // 0.5 nodes do not write it, and ignore it.
+    // Nodes on 0.6 or older do not write it, and ignore it.
     use keep_until <- decode.optional_field(
       "keep_until",
       None,
@@ -1124,7 +1124,7 @@ fn refresh_decoder() -> decode.Decoder(RefreshState) {
       use until <- decode.field("lease_until", decode.int)
       decode.success(Held(dispatch_id:, until:))
     }
-    // Written by 0.5 nodes when a lease has run out.
+    // Written by nodes on 0.6 or older when a lease has run out.
     "orphaned" -> {
       use dispatch_id <- decode.field("dispatch", decode.string)
       decode.success(Held(dispatch_id:, until: 0))
