@@ -2845,6 +2845,10 @@ fn reported_refresh(
         Error(read_error(custody.Gone(gone))),
         telemetry.RefreshUnavailable,
       )
+    // The provider was not asked.
+    custody.Unconfirmed, custody.NotUsed(SessionStoreUnavailable)
+    | custody.PerhapsRecorded, custody.NotUsed(SessionStoreUnavailable)
+    -> dispatched(Error(RefreshInProgress), telemetry.RefreshUnavailable)
     custody.Unconfirmed, _ | custody.PerhapsRecorded, _ ->
       dispatched(Error(RefreshInProgress), telemetry.RefreshUnconfirmed)
   }

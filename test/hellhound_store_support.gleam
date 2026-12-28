@@ -17,6 +17,8 @@ pub type Outage {
   /// Say that a read has begun, and never answer it.
   ReadsHang(began: Subject(Nil))
   WritesFail
+  /// The store has no room: `StoreFull`.
+  WritesRefused
   /// Another writer always comes first. Each write takes this long.
   WritesConflict(after_ms: Int)
 }
@@ -46,7 +48,7 @@ type PutFault {
   NoFault
   Conflict(after_ms: Int)
   LoseAck
-  Refuse
+  Refuse(store.StoreError)
 }
 
 fn faulty(inner: Store) -> #(Store, Control) {
@@ -60,7 +62,11 @@ fn faulty(inner: Store) -> #(Store, Control) {
         }
         Change(change) -> actor.continue(change(faults))
         CountPut(reply) if faults.outage == Some(#(0, WritesFail)) -> {
-          process.send(reply, Refuse)
+          process.send(reply, Refuse(store.StoreUnavailable))
+          actor.continue(faults)
+        }
+        CountPut(reply) if faults.outage == Some(#(0, WritesRefused)) -> {
+          process.send(reply, Refuse(store.StoreFull))
           actor.continue(faults)
         }
         CountPut(reply) -> {
@@ -105,7 +111,7 @@ fn faulty(inner: Store) -> #(Store, Control) {
       },
       put: fn(record, condition) {
         case process.call(control, 1000, CountPut) {
-          Refuse -> Error(store.StoreUnavailable)
+          Refuse(error) -> Error(error)
           Conflict(after_ms:) -> {
             process.sleep(after_ms)
             Ok(store.VersionConflict)

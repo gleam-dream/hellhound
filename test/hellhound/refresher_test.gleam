@@ -127,6 +127,21 @@ fn refresh_revoking(
   during: fn(faults.Control) -> Nil,
   revoke: fn(Int) -> Result(Nil, refresher.NotRevoked),
 ) -> Run {
+  let #(answer, run) = start_refresh(steps, call_ms, answer, during, revoke)
+  run(process.receive_forever(answer))
+}
+
+/// Does not wait for the answer.
+fn start_refresh(
+  steps: refresher.Steps,
+  call_ms: Int,
+  answer: fn(custody.Dispatch) -> refresher.Called(Nil),
+  during: fn(faults.Control) -> Nil,
+  revoke: fn(Int) -> Result(Nil, refresher.NotRevoked),
+) -> #(
+  process.Subject(Result(refresher.Answer(Nil), refresher.NoAnswer)),
+  fn(Result(refresher.Answer(Nil), refresher.NoAnswer)) -> Run,
+) {
   let requests = support.clock_new(0)
   let #(store, control) = faults.memory()
   let now = fn() {
@@ -165,7 +180,8 @@ fn refresh_revoking(
     |> supervisor.add(refresher.supervised(name, steps))
     |> supervisor.start
   let started = secure.monotonic_ms()
-  let heard =
+  let heard = process.new_subject()
+  process.spawn(fn() {
     refresher.run(
       name,
       refresher.Job(
@@ -188,14 +204,16 @@ fn refresh_revoking(
         ended: fn(end) { process.send(events, Ended(end)) },
       ),
     )
-  Run(
-    answer: heard,
+    |> process.send(heard, _)
+  })
+  #(heard, Run(
+    answer: _,
     events:,
     control:,
     custody:,
     supervisor: tree.pid,
     started:,
-  )
+  ))
 }
 
 /// The retry ends before the reservation does, and gives the tokens back.
@@ -237,6 +255,30 @@ pub fn repeated_conflicts_leave_time_to_revoke_test() {
   assert process.receive(run.events, 100)
     == Ok(Ended(refresher.RefreshTokenRevoked))
   assert secure.monotonic_ms() - run.started <= 2000
+}
+
+/// A stop during the provider call also leaves the time to revoke when other
+/// writers come first each time.
+pub fn a_stop_ends_repeated_conflicts_test() {
+  let #(_, run) =
+    start_refresh(
+      lasting(60_000),
+      1000,
+      accepted(Some("rt-2")),
+      faults.outage_after(_, 0, faults.WritesConflict(150)),
+      fn(_) { Ok(Nil) },
+    )
+  let run = run(Error(refresher.NotRunning))
+  process.sleep(100)
+  process.unlink(run.supervisor)
+  process.send_exit(run.supervisor)
+  assert process.receive(run.events, 3000) == Ok(Revoked("rt-2"))
+}
+
+/// A store without room says that it wrote nothing, so the token is not in use.
+pub fn a_refused_save_is_revoked_test() {
+  let run = refresh(2000, 600, faults.outage_after(_, 0, faults.WritesRefused))
+  assert process.receive(run.events, 3000) == Ok(Revoked("rt-2"))
 }
 
 /// Stopping the client does not wait for the store: one more try, then the

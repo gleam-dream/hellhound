@@ -331,3 +331,31 @@ pub fn tokens_that_were_not_saved_are_reported_test() {
   hellhound.stop(client)
   support.provider_stop(provider)
 }
+
+/// The reply of the reservation was lost and the store went silent, so the
+/// provider was never asked. The event does not say that it was.
+pub fn an_unconfirmed_reservation_is_reported_as_an_unavailable_store_test() {
+  let provider = support.provider_start(support.Standard)
+  let clock = support.clock_new(frozen_now())
+  let #(settings, control) = shared_store(provider, clock)
+  let client = start(settings)
+  let session = logged_in(provider, client)
+  let events = process.new_subject()
+  let plan =
+    sinal.subscriptions([
+      sinal.subscription(telemetry.refresh(), fn(_, event) {
+        process.send(events, event.outcome)
+      }),
+    ])
+  faults.lose_ack_of(control, 1)
+  faults.outage_after(control, 1, faults.ReadsFail)
+  let assert Ok(_) =
+    sinal.with_subscriptions(plan, fn() {
+      assert hellhound.refresh(client, session)
+        == Error(hellhound.RefreshInProgress)
+      assert process.receive(events, 1000) == Ok(telemetry.RefreshUnavailable)
+    })
+  faults.end_outage(control)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}

@@ -298,6 +298,12 @@ fn work(job: Job(unused), answer: Subject(Answer(unused)), stop: Stop) -> Nil {
   }
 }
 
+/// Whether a save that met a conflict may be sent again. A stop leaves time for
+/// one save only.
+fn may_repeat(running: Running(unused), needed: Int) -> fn() -> Bool {
+  fn() { left_ms(running) >= needed && !asked_to_stop(running.stop, within: 0) }
+}
+
 /// Report once, and again after a conflict while there is time to give up later.
 fn report(
   running: Running(unused),
@@ -311,9 +317,7 @@ fn report(
     Unusable(why) -> custody.Unusable(why)
     NotUsed(unused) -> custody.NotUsed(unused)
   }
-  let may_repeat = fn() {
-    left_ms(running) >= steps.store_ms + give_up_ms(steps)
-  }
+  let may_repeat = may_repeat(running, steps.store_ms + give_up_ms(steps))
   custody.report(running.job.custody, dispatch, outcome, may_repeat:)
 }
 
@@ -368,7 +372,7 @@ fn give_up(
   perhaps_saved: Bool,
 ) -> Nil {
   let job = running.job
-  let may_repeat = fn() { left_ms(running) >= give_up_ms(job.steps) }
+  let may_repeat = may_repeat(running, give_up_ms(job.steps))
   case called {
     Accepted(brought:, ..) ->
       case

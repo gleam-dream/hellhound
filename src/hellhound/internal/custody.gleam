@@ -543,8 +543,9 @@ fn transition(
                 )
               False -> failure(Unavailable)
             }
-          Error(store.StoreUnavailable) -> failure(Unavailable)
-          Error(_) -> unknown
+          Error(store.StoreUnavailable) | Error(store.StoreFull) ->
+            failure(Unavailable)
+          Error(store.StoreOutcomeUnknown) -> unknown
         }
       }
       case step(entry, version) {

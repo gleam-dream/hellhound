@@ -334,7 +334,7 @@ pub type RefreshOutcome {
   RefreshQuarantined
   /// Another request's refresh did not settle within the wait.
   RefreshWaitTimedOut
-  /// The provider answered, and the store did not confirm the outcome yet.
+  /// The provider was asked, and the store did not confirm the outcome yet.
   /// `unsaved_tokens` follows when the tokens are given up.
   RefreshUnconfirmed
   /// The custody store did not answer.
