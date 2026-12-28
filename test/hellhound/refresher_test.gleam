@@ -228,6 +228,17 @@ pub fn a_hanging_call_ends_with_the_reservation_test() {
   assert secure.monotonic_ms() - run.started < 3000
 }
 
+/// Other writers come first each time, and the store is slow. The repeated
+/// saves leave the time to give the tokens back.
+pub fn repeated_conflicts_leave_time_to_revoke_test() {
+  let run =
+    refresh(2000, 600, faults.outage_after(_, 0, faults.WritesConflict(150)))
+  assert process.receive(run.events, 3000) == Ok(Revoked("rt-2"))
+  assert process.receive(run.events, 100)
+    == Ok(Ended(refresher.RefreshTokenRevoked))
+  assert secure.monotonic_ms() - run.started <= 2000
+}
+
 /// Stopping the client does not wait for the store: one more try, then the
 /// tokens are revoked.
 pub fn stopping_revokes_unsaved_tokens_test() {

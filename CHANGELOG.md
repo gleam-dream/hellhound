@@ -30,10 +30,11 @@ minor version may break compatibility.
 
 ### Fixed
 
-- **New tokens of a refresh no longer stay valid without an owner.** When the
+- **New tokens of a refresh are no longer left at the provider.** When the
   store does not have them, because it was silent, the session had ended, or
-  the answer was refused, Hellhound revokes the new refresh token. An access
-  token that came alone expires by itself.
+  the answer was refused, Hellhound asks the provider to revoke the new refresh
+  token. `unsaved_tokens` reports whether that worked. An access token that came
+  alone expires by itself.
 - A request that is killed during a refresh no longer loses the new tokens.
 - `logout` with `SkipRevocation` also covers a refresh that is under way: its new
   refresh token is not revoked.

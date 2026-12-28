@@ -17,6 +17,8 @@ pub type Outage {
   /// Say that a read has begun, and never answer it.
   ReadsHang(began: Subject(Nil))
   WritesFail
+  /// Another writer always comes first. Each write takes this long.
+  WritesConflict(after_ms: Int)
 }
 
 type Faults {
@@ -42,6 +44,7 @@ pub opaque type Message {
 
 type PutFault {
   NoFault
+  Conflict(after_ms: Int)
   LoseAck
   Refuse
 }
@@ -61,11 +64,16 @@ fn faulty(inner: Store) -> #(Store, Control) {
           actor.continue(faults)
         }
         CountPut(reply) -> {
+          let conflict = case faults.outage {
+            Some(#(0, WritesConflict(after_ms:))) -> Some(after_ms)
+            _ -> None
+          }
           let puts = faults.puts + 1
           let lose = faults.lose_ack_of == Some(puts)
-          process.send(reply, case lose {
-            True -> LoseAck
-            False -> NoFault
+          process.send(reply, case conflict, lose {
+            Some(after_ms), _ -> Conflict(after_ms:)
+            None, True -> LoseAck
+            None, False -> NoFault
           })
           let outage =
             option.map(faults.outage, fn(outage) {
@@ -98,6 +106,10 @@ fn faulty(inner: Store) -> #(Store, Control) {
       put: fn(record, condition) {
         case process.call(control, 1000, CountPut) {
           Refuse -> Error(store.StoreUnavailable)
+          Conflict(after_ms:) -> {
+            process.sleep(after_ms)
+            Ok(store.VersionConflict)
+          }
           NoFault -> store.put(inner, record, condition)
           LoseAck -> {
             let _ = store.put(inner, record, condition)

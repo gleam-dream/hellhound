@@ -275,7 +275,7 @@ fn work(job: Job(unused), answer: Subject(Answer(unused)), stop: Stop) -> Nil {
   // The last guard, whatever a call does.
   let assert Ok(_) = kill_after(left_ms(running), process.self())
   let settle = fn(dispatch: Dispatch, called: Called(unused)) {
-    let reported = report(job, dispatch, called)
+    let reported = report(running, dispatch, called)
     process.send(answer, Reported(outcome: news(called), reported:))
     settle(running, dispatch, called, reported)
   }
@@ -296,17 +296,23 @@ fn work(job: Job(unused), answer: Subject(Answer(unused)), stop: Stop) -> Nil {
   }
 }
 
+/// Report once, and again after a conflict while there is time to give up later.
 fn report(
-  job: Job(unused),
+  running: Running(unused),
   dispatch: Dispatch,
   called: Called(unused),
 ) -> custody.Reported {
-  custody.report(job.custody, dispatch, case called {
+  let steps = running.job.steps
+  let outcome = case called {
     Accepted(tokens:, ..) -> custody.Refreshed(tokens)
     Refused(reason:, ..) -> custody.Unusable(custody.Uncertain(reason))
     Unusable(why) -> custody.Unusable(why)
     NotUsed(unused) -> custody.NotUsed(unused)
-  })
+  }
+  let may_repeat = fn() {
+    left_ms(running) >= steps.store_ms + give_up_ms(steps)
+  }
+  custody.report(running.job.custody, dispatch, outcome, may_repeat:)
 }
 
 /// The outcome without its tokens.
@@ -340,7 +346,7 @@ fn settle(
         False -> {
           // A stop ends the pause. There is time for one more save.
           let _ = asked_to_stop(stop, within: pause)
-          settle(running, dispatch, called, report(job, dispatch, called))
+          settle(running, dispatch, called, report(running, dispatch, called))
         }
       }
     }
@@ -354,9 +360,10 @@ fn give_up(
   called: Called(unused),
 ) -> Nil {
   let job = running.job
+  let may_repeat = fn() { left_ms(running) >= give_up_ms(job.steps) }
   case called {
     Accepted(brought:, ..) ->
-      case custody.abandon(job.custody, dispatch, brought) {
+      case custody.abandon(job.custody, dispatch, brought, may_repeat:) {
         custody.WasSaved -> job.ended(Settled)
         custody.SessionEnded(gone) -> session_over(running, called, gone)
         custody.NotSaved | custody.SaveUnknown -> drop_tokens(running, called)

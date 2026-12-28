@@ -211,6 +211,7 @@ pub fn custody_values_do_not_inspect_secrets_test() {
   let assert Ok(alive) = custody.get(client.custody, reference)
   let found = custody.token(client.custody, reference, custody.NewerThan(0))
   let assert Ok(custody.Usable(_)) = found
+  let replaced = tokens_of(client, session)
   let ticket = custody.ticket(alive)
   let reserved =
     custody.reserve(
@@ -238,7 +239,12 @@ pub fn custody_values_do_not_inspect_secrets_test() {
   let called =
     refresher.Accepted(tokens: fresh, claims: refresher.ClaimsKept, brought:)
   let reported =
-    custody.report(client.custody, dispatch, custody.Refreshed(fresh))
+    custody.report(
+      client.custody,
+      dispatch,
+      custody.Refreshed(fresh),
+      may_repeat: fn() { False },
+    )
   let assert custody.Recorded(_) = reported
   let secrets = [
     "SENTINEL-ACCESS",
@@ -246,7 +252,7 @@ pub fn custody_values_do_not_inspect_secrets_test() {
     "SENTINEL-ID",
     "SENTINEL-CLAIM",
     reference,
-    ..tokens_of(client, session)
+    ..list.append(replaced, tokens_of(client, session))
   ]
   assert_hidden(alive, secrets)
   assert_hidden(found, secrets)

@@ -43,12 +43,6 @@ const kind = "hellhound.session.v1"
 /// How many compare-and-set conflicts a transition retries.
 const attempts = 8
 
-/// The most store calls one transition makes: a read and a write for each
-/// attempt.
-pub fn transition_store_calls() -> Int {
-  attempts * 2
-}
-
 type Tokens {
   Tokens(
     access_token: String,
@@ -514,13 +508,18 @@ fn write(
   )
 }
 
+fn always() -> Bool {
+  True
+}
+
 /// Apply `step` to the live session with compare-and-set, retrying on a
-/// conflicting write.
+/// conflicting write while `may_repeat`.
 fn transition(
   custody: Custody,
   reference: String,
   provider: String,
   remaining: Int,
+  may_repeat: fn() -> Bool,
   failure: fn(ReadError) -> a,
   step: fn(Entry, Int) -> Step(a),
 ) -> a {
@@ -530,17 +529,21 @@ fn transition(
       let commit = fn(stored, answer: fn() -> a, unknown) {
         case write(custody, reference, stored, version) {
           Ok(store.Written) -> answer()
-          Ok(store.VersionConflict) if remaining > 1 ->
-            transition(
-              custody,
-              reference,
-              provider,
-              remaining - 1,
-              failure,
-              step,
-            )
-          Ok(store.VersionConflict) | Error(store.StoreUnavailable) ->
-            failure(Unavailable)
+          Ok(store.VersionConflict) ->
+            case remaining > 1 && may_repeat() {
+              True ->
+                transition(
+                  custody,
+                  reference,
+                  provider,
+                  remaining - 1,
+                  may_repeat,
+                  failure,
+                  step,
+                )
+              False -> failure(Unavailable)
+            }
+          Error(store.StoreUnavailable) -> failure(Unavailable)
           Error(_) -> unknown
         }
       }
@@ -741,6 +744,7 @@ pub fn reserve(
     reference,
     provider,
     attempts,
+    always,
     ReservationFailed,
   )
   case refresh_token(custody, entry) {
@@ -790,11 +794,13 @@ pub type Reported {
   Unconfirmed
 }
 
-/// Record how a dispatch ended. Repeating a report is safe.
+/// Record how a dispatch ended. Repeating a report is safe. `may_repeat` says
+/// whether there is time to write again after a conflict.
 pub fn report(
   custody: Custody,
   dispatch: Dispatch,
   outcome: Outcome(Fresh, unused),
+  may_repeat may_repeat: fn() -> Bool,
 ) -> Reported {
   let reference = redacted.reveal(dispatch.reference)
   use entry, version <- transition(
@@ -802,6 +808,7 @@ pub fn report(
     reference,
     dispatch.provider,
     attempts,
+    may_repeat,
     fn(error) {
       case error {
         Gone(gone) -> SessionOver(gone)
@@ -862,12 +869,14 @@ pub fn abandon(
   custody: Custody,
   dispatch: Dispatch,
   brought: Brought,
+  may_repeat may_repeat: fn() -> Bool,
 ) -> Abandoned {
   use entry, _ <- transition(
     custody,
     redacted.reveal(dispatch.reference),
     dispatch.provider,
     attempts,
+    may_repeat,
     fn(error) {
       case error {
         Gone(gone) -> SessionEnded(gone)
@@ -926,12 +935,19 @@ pub fn remove(
   provider: String,
   late: LateTokens,
 ) -> Removal {
-  use entry, _ <- transition(custody, reference, provider, attempts, fn(error) {
-    case error {
-      Gone(_) -> RemovalMissing
-      _ -> RemovalFailed
-    }
-  })
+  use entry, _ <- transition(
+    custody,
+    reference,
+    provider,
+    attempts,
+    always,
+    fn(error) {
+      case error {
+        Gone(_) -> RemovalMissing
+        _ -> RemovalFailed
+      }
+    },
+  )
   let keep_until = case late, entry.refresh {
     RevokeLateTokens, _ -> None
     KeepLateTokens, Held(until:, ..) -> Some(until)

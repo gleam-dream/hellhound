@@ -197,7 +197,12 @@ pub fn a_spent_refresh_token_is_recorded_without_its_reservation_test() {
   let assert Ok(store.Written) =
     store.put(rig.store, before, store.AtVersion(before.version + 1))
   let assert custody.Recorded(_) =
-    custody.report(rig.custody, dispatch, custody.Unusable(custody.Refused))
+    custody.report(
+      rig.custody,
+      dispatch,
+      custody.Unusable(custody.Refused),
+      may_repeat: always,
+    )
   assert reserve(rig, 1)
     == custody.NotFree(custody.RefreshTokenSpent(custody.Refused))
 }
@@ -211,7 +216,8 @@ pub fn abandoning_without_a_new_refresh_token_keeps_the_stored_one_test() {
   // The provider sent the old one again.
   let same = brought(dispatch, "rt-a")
   assert same == custody.OnlyAccessToken(lifetime_stated: True)
-  assert custody.abandon(rig.custody, dispatch, same) == custody.NotSaved
+  assert custody.abandon(rig.custody, dispatch, same, may_repeat: always)
+    == custody.NotSaved
   let assert custody.Reserved(_) = reserve(rig, 1)
 }
 
@@ -238,13 +244,23 @@ pub fn a_reservation_ends_and_accepts_a_late_save_test() {
   assert reserve(rig, 1) == custody.NotFree(custody.HolderStopped)
   let save = fn() {
     let assert custody.Recorded(token) =
-      custody.report(rig.custody, dispatch, custody.Refreshed(fresh()))
+      custody.report(
+        rig.custody,
+        dispatch,
+        custody.Refreshed(fresh()),
+        may_repeat: always,
+      )
     assert value(token) == "at-2"
     let next = reserved(rig, 2)
     assert custody.refresh_form(next.refresh_token)
       == [#("grant_type", "refresh_token"), #("refresh_token", "rt-2")]
     let assert custody.Recorded(_) =
-      custody.report(rig.custody, next, custody.NotUsed(Nil))
+      custody.report(
+        rig.custody,
+        next,
+        custody.NotUsed(Nil),
+        may_repeat: always,
+      )
     Nil
   }
   save()
@@ -257,14 +273,19 @@ pub fn a_report_releases_or_spends_the_refresh_token_test() {
   installed(rig)
   let first = reserved(rig, 1)
   let assert custody.Recorded(_) =
-    custody.report(rig.custody, first, custody.NotUsed(Nil))
+    custody.report(rig.custody, first, custody.NotUsed(Nil), may_repeat: always)
   let second = reserved(rig, 1)
   // Repeating the first report does not release the second reservation.
   let assert custody.Recorded(_) =
-    custody.report(rig.custody, first, custody.NotUsed(Nil))
+    custody.report(rig.custody, first, custody.NotUsed(Nil), may_repeat: always)
   let assert custody.NotFree(custody.Busy) = reserve(rig, 1)
   let assert custody.Recorded(_) =
-    custody.report(rig.custody, second, custody.Unusable(custody.Refused))
+    custody.report(
+      rig.custody,
+      second,
+      custody.Unusable(custody.Refused),
+      may_repeat: always,
+    )
   assert reserve(rig, 1)
     == custody.NotFree(custody.RefreshTokenSpent(custody.Refused))
 }
@@ -275,9 +296,19 @@ pub fn a_report_for_an_ended_session_says_so_test() {
   let dispatch = reserved(rig, 1)
   let assert custody.Removed(..) =
     custody.remove(rig.custody, "ref-a", "provider", custody.RevokeLateTokens)
-  assert custody.report(rig.custody, dispatch, custody.Refreshed(fresh()))
+  assert custody.report(
+      rig.custody,
+      dispatch,
+      custody.Refreshed(fresh()),
+      may_repeat: always,
+    )
     == custody.SessionOver(custody.Missing)
-  assert custody.abandon(rig.custody, dispatch, brought(dispatch, "rt-2"))
+  assert custody.abandon(
+      rig.custody,
+      dispatch,
+      brought(dispatch, "rt-2"),
+      may_repeat: always,
+    )
     == custody.SessionEnded(custody.Missing)
 }
 
@@ -294,9 +325,19 @@ pub fn a_logout_that_keeps_tokens_tells_the_refresh_test() {
   // The hold of 10 s of work and 6 s of margin.
   assert timestamp.to_unix_seconds_and_nanoseconds(tombstone.expires_at)
     == #(10_016, 0)
-  assert custody.report(custody, dispatch, custody.Refreshed(fresh()))
+  assert custody.report(
+      custody,
+      dispatch,
+      custody.Refreshed(fresh()),
+      may_repeat: always,
+    )
     == custody.SessionOver(custody.TokensKept)
-  assert custody.abandon(custody, dispatch, brought(dispatch, "rt-a"))
+  assert custody.abandon(
+      custody,
+      dispatch,
+      brought(dispatch, "rt-a"),
+      may_repeat: always,
+    )
     == custody.SessionEnded(custody.TokensKept)
 }
 
@@ -307,7 +348,12 @@ pub fn abandoning_settles_an_unconfirmed_save_test() {
   installed(rig)
   let dispatch = reserved(rig, 1)
   let assert Ok(Some(before)) = store.get(rig.store, record_key("ref-a"))
-  assert custody.abandon(rig.custody, dispatch, brought(dispatch, "rt-2"))
+  assert custody.abandon(
+      rig.custody,
+      dispatch,
+      brought(dispatch, "rt-2"),
+      may_repeat: always,
+    )
     == custody.NotSaved
   let late = store.Record(..before, version: before.version + 1)
   assert store.put(rig.store, late, store.AtVersion(before.version))
@@ -320,8 +366,18 @@ pub fn abandoning_finds_a_save_that_landed_test() {
   installed(rig)
   let dispatch = reserved(rig, 1)
   let assert custody.Recorded(_) =
-    custody.report(rig.custody, dispatch, custody.Refreshed(fresh()))
-  assert custody.abandon(rig.custody, dispatch, brought(dispatch, "rt-2"))
+    custody.report(
+      rig.custody,
+      dispatch,
+      custody.Refreshed(fresh()),
+      may_repeat: always,
+    )
+  assert custody.abandon(
+      rig.custody,
+      dispatch,
+      brought(dispatch, "rt-2"),
+      may_repeat: always,
+    )
     == custody.WasSaved
   let assert custody.Reserved(_) = reserve(rig, 2)
 }
@@ -336,7 +392,12 @@ pub fn both_releases_refresh_one_record_test() {
     let assert support.ReleasedWrote(_) = released_publish(rig, old)
     let new = reserved(rig, revision + 1)
     let assert custody.Recorded(_) =
-      custody.report(rig.custody, new, custody.Refreshed(fresh()))
+      custody.report(
+        rig.custody,
+        new,
+        custody.Refreshed(fresh()),
+        may_repeat: always,
+      )
     assert released_publish(rig, old) == support.ReleasedReceipt
     let assert Ok(alive) = custody.get(rig.custody, "ref-a")
     assert custody.revision(alive) == revision + 2
@@ -512,4 +573,8 @@ pub fn concurrent_reservations_admit_one_dispatch_test() {
   let results = support.spawn_collect(list.repeat(attempt, 12), 10_000)
   assert list.count(results, fn(r) { r == "reserved" }) == 1
   assert list.count(results, fn(r) { r == "busy" }) == 11
+}
+
+fn always() -> Bool {
+  True
 }

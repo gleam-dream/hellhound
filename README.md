@@ -452,9 +452,10 @@ configuration alone supplies no introspection credentials.
   session answers it for about two minutes (97 s with the default timeouts, at
   most 117 s), or an access token that is still valid. Then the user signs in
   again. These times assume that the clocks of your nodes agree.
-- If the store stays silent until that time is nearly over, Hellhound revokes
-  the new refresh token. At some providers this also signs the user out on other
-  devices. The telemetry event `unsaved_tokens` reports it.
+- If the store stays silent until that time is nearly over, Hellhound asks the
+  provider to revoke the new refresh token, also when the last save did arrive.
+  At some providers this also signs the user out on other
+  devices. The telemetry event `unsaved_tokens` reports how it ended.
 - **Give a shutdown enough time.** `hellhound.stop` lets a refresh under way
   finish: up to 56 s with the default timeouts, and at most 76 s. If your platform
   kills the program sooner, for example after 30 s, the tokens of that refresh can
