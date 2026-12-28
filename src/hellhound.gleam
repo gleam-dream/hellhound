@@ -2769,6 +2769,7 @@ fn report_end(client: Client, started: Int, end: refresher.End) -> Nil {
     refresher.RefreshTokenLeft(why) ->
       Some(case why {
         refresher.SkippedAtLogout -> telemetry.RefreshTokenLeftAtLogout
+        refresher.PerhapsInUse -> telemetry.RefreshTokenLeftPerhapsInUse
         refresher.NoRevocationEndpoint ->
           telemetry.RefreshTokenLeftWithoutEndpoint
         refresher.RevocationRefused | refresher.RevocationFailed ->
@@ -2844,7 +2845,7 @@ fn reported_refresh(
         Error(read_error(custody.Gone(gone))),
         telemetry.RefreshUnavailable,
       )
-    custody.Unconfirmed, _ ->
+    custody.Unconfirmed, _ | custody.PerhapsRecorded, _ ->
       dispatched(Error(RefreshInProgress), telemetry.RefreshUnconfirmed)
   }
 }

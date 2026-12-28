@@ -309,9 +309,25 @@ pub fn a_reader_with_a_fast_clock_does_not_see_the_end_too_early_test() {
 /// in use, so they are not revoked.
 pub fn a_save_that_landed_is_not_revoked_test() {
   let run = refresh(2000, 600, fn(control) { faults.lose_ack_of(control, 1) })
-  let assert Ok(refresher.Reported(reported: custody.Unconfirmed, ..)) =
+  let assert Ok(refresher.Reported(reported: custody.PerhapsRecorded, ..)) =
     run.answer
   assert process.receive(run.events, 3000) == Ok(Ended(refresher.Settled))
+  assert stored_token(run.custody) == "at-2"
+}
+
+/// The save landed, its reply was lost, and the store is silent to the end. The
+/// session uses the new tokens, which the process cannot know.
+pub fn a_token_that_may_be_in_use_is_left_test() {
+  // Long enough for a second report, which does not write.
+  let run =
+    refresh(4000, 0, fn(control) {
+      faults.lose_ack_of(control, 1)
+      faults.outage_after(control, 1, faults.ReadsFail)
+    })
+  assert process.receive(run.events, 4500)
+    == Ok(Ended(refresher.RefreshTokenLeft(refresher.PerhapsInUse)))
+  assert process.receive(run.events, 100) == Error(Nil)
+  faults.end_outage(run.control)
   assert stored_token(run.custody) == "at-2"
 }
 

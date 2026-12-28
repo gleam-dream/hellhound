@@ -790,8 +790,11 @@ pub type Reported {
   Recorded(SessionToken)
   /// The session is known to have ended.
   SessionOver(Gone)
-  /// The store is silent, or the record does not open. Report again.
+  /// The store is silent, or the record does not open. This report wrote
+  /// nothing. Report again.
   Unconfirmed
+  /// The store may have written, and its answer was lost. Report again.
+  PerhapsRecorded
 }
 
 /// Record how a dispatch ended. Repeating a report is safe. `may_repeat` says
@@ -816,7 +819,9 @@ pub fn report(
       }
     },
   )
-  let record = fn(entry) { Save(entry, answer: Recorded, unknown: Unconfirmed) }
+  let record = fn(entry) {
+    Save(entry, answer: Recorded, unknown: PerhapsRecorded)
+  }
   let held = case entry.refresh {
     Held(dispatch_id:, ..) -> dispatch_id == dispatch.dispatch_id
     _ -> False

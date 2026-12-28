@@ -100,6 +100,8 @@ pub type End {
 pub type NotRevoked {
   /// The logout asked to leave the tokens valid.
   SkippedAtLogout
+  /// The store may have saved the token, so the session may be using it.
+  PerhapsInUse
   NoRevocationEndpoint
   /// The provider refuses the request, or Hellhound may not send it. It would
   /// be refused again, so it is not repeated.
@@ -277,7 +279,7 @@ fn work(job: Job(unused), answer: Subject(Answer(unused)), stop: Stop) -> Nil {
   let settle = fn(dispatch: Dispatch, called: Called(unused)) {
     let reported = report(running, dispatch, called)
     process.send(answer, Reported(outcome: news(called), reported:))
-    settle(running, dispatch, called, reported)
+    settle(running, dispatch, called, reported, perhaps_saved: False)
   }
   case custody.reserve(job.custody, job.ticket, job.provider, hold) {
     custody.Reserved(dispatch) -> {
@@ -326,47 +328,59 @@ fn news(called: Called(unused)) -> custody.Outcome(Claims, unused) {
 }
 
 /// Report until the outcome is recorded, the session is over, or it is time to
-/// stop. A new refresh token that is not known to be stored is revoked.
+/// stop. A new refresh token is revoked, unless the store may have it.
 fn settle(
   running: Running(unused),
   dispatch: Dispatch,
   called: Called(unused),
   reported: custody.Reported,
+  perhaps_saved perhaps_saved: Bool,
 ) -> Nil {
   let Running(job:, stop:, ..) = running
+  let perhaps_saved = perhaps_saved || reported == custody.PerhapsRecorded
   case reported, called {
     custody.Recorded(_), Accepted(..) -> job.ended(Settled)
     custody.Recorded(_), _ -> drop_tokens(running, called)
     custody.SessionOver(gone), _ -> session_over(running, called, gone)
-    custody.Unconfirmed, _ -> {
+    custody.Unconfirmed, _ | custody.PerhapsRecorded, _ -> {
       let pause = 1000 + int.random(2000)
       let needed = pause + job.steps.store_ms + give_up_ms(job.steps)
       case left_ms(running) < needed || asked_to_stop(stop, within: 0) {
-        True -> give_up(running, dispatch, called)
+        True -> give_up(running, dispatch, called, perhaps_saved)
         False -> {
           // A stop ends the pause. There is time for one more save.
           let _ = asked_to_stop(stop, within: pause)
-          settle(running, dispatch, called, report(running, dispatch, called))
+          report(running, dispatch, called)
+          |> settle(running, dispatch, called, _, perhaps_saved:)
         }
       }
     }
   }
 }
 
-/// The last save may have landed with its reply lost: ask before revoking.
+/// A save may have landed with its reply lost: ask before revoking. When the
+/// store does not say either, the session may be using the new refresh token.
+/// Then it is left.
 fn give_up(
   running: Running(unused),
   dispatch: Dispatch,
   called: Called(unused),
+  perhaps_saved: Bool,
 ) -> Nil {
   let job = running.job
   let may_repeat = fn() { left_ms(running) >= give_up_ms(job.steps) }
   case called {
     Accepted(brought:, ..) ->
-      case custody.abandon(job.custody, dispatch, brought, may_repeat:) {
-        custody.WasSaved -> job.ended(Settled)
-        custody.SessionEnded(gone) -> session_over(running, called, gone)
-        custody.NotSaved | custody.SaveUnknown -> drop_tokens(running, called)
+      case
+        custody.abandon(job.custody, dispatch, brought, may_repeat:),
+        brought
+      {
+        custody.WasSaved, _ -> job.ended(Settled)
+        custody.SessionEnded(gone), _ -> session_over(running, called, gone)
+        custody.SaveUnknown, custody.NewRefreshToken(_) if perhaps_saved ->
+          job.ended(RefreshTokenLeft(PerhapsInUse))
+        custody.NotSaved, _ | custody.SaveUnknown, _ ->
+          drop_tokens(running, called)
       }
     _ -> drop_tokens(running, called)
   }
