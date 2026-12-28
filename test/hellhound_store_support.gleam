@@ -14,7 +14,13 @@ import hellhound/testing
 /// Which calls answer `StoreUnavailable` without acting.
 pub type Outage {
   ReadsFail
+  /// Say that a read has begun, and never answer it.
+  ReadsHang(began: Subject(Nil))
   WritesFail
+  /// The store has no room: `StoreFull`.
+  WritesRefused
+  /// Another writer always comes first. Each write takes this long.
+  WritesConflict(after_ms: Int)
 }
 
 type Faults {
@@ -40,8 +46,9 @@ pub opaque type Message {
 
 type PutFault {
   NoFault
+  Conflict(after_ms: Int)
   LoseAck
-  Refuse
+  Refuse(store.StoreError)
 }
 
 fn faulty(inner: Store) -> #(Store, Control) {
@@ -55,15 +62,24 @@ fn faulty(inner: Store) -> #(Store, Control) {
         }
         Change(change) -> actor.continue(change(faults))
         CountPut(reply) if faults.outage == Some(#(0, WritesFail)) -> {
-          process.send(reply, Refuse)
+          process.send(reply, Refuse(store.StoreUnavailable))
+          actor.continue(faults)
+        }
+        CountPut(reply) if faults.outage == Some(#(0, WritesRefused)) -> {
+          process.send(reply, Refuse(store.StoreFull))
           actor.continue(faults)
         }
         CountPut(reply) -> {
+          let conflict = case faults.outage {
+            Some(#(0, WritesConflict(after_ms:))) -> Some(after_ms)
+            _ -> None
+          }
           let puts = faults.puts + 1
           let lose = faults.lose_ack_of == Some(puts)
-          process.send(reply, case lose {
-            True -> LoseAck
-            False -> NoFault
+          process.send(reply, case conflict, lose {
+            Some(after_ms), _ -> Conflict(after_ms:)
+            None, True -> LoseAck
+            None, False -> NoFault
           })
           let outage =
             option.map(faults.outage, fn(outage) {
@@ -85,12 +101,21 @@ fn faulty(inner: Store) -> #(Store, Control) {
       get: fn(key) {
         case process.call(control, 1000, Read).outage {
           Some(#(0, ReadsFail)) -> Error(store.StoreUnavailable)
+          Some(#(0, ReadsHang(began))) -> {
+            process.send(began, Nil)
+            process.sleep_forever()
+            Error(store.StoreUnavailable)
+          }
           _ -> store.get(inner, key)
         }
       },
       put: fn(record, condition) {
         case process.call(control, 1000, CountPut) {
-          Refuse -> Error(store.StoreUnavailable)
+          Refuse(error) -> Error(error)
+          Conflict(after_ms:) -> {
+            process.sleep(after_ms)
+            Ok(store.VersionConflict)
+          }
           NoFault -> store.put(inner, record, condition)
           LoseAck -> {
             let _ = store.put(inner, record, condition)

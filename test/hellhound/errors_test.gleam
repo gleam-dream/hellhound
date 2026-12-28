@@ -68,8 +68,7 @@ pub fn every_session_error_describes_itself_and_has_an_action_test() {
       ),
     ),
     hellhound.RefreshRateLimited,
-    hellhound.RefreshWaitTimedOut,
-    hellhound.RefreshRecoveryForeign,
+    hellhound.RefreshInProgress,
     hellhound.ClaimsNotRenewed(hellhound.NotReturned),
     hellhound.ClaimsNotRenewed(hellhound.IssuedTooLongAgo),
   ]

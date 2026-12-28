@@ -11,6 +11,7 @@ import hellhound/internal/custody.{type Custody}
 import hellhound/internal/memory_store
 import hellhound/internal/native/client as native
 import hellhound/internal/native/provider
+import hellhound/internal/refresher
 import hellhound/internal/secure
 import hellhound/internal/settings.{type Settings}
 import hellhound/internal/sweeper
@@ -22,6 +23,7 @@ pub type Names {
     supervisor: process.Name(Nil),
     provider: process.Name(provider.Message),
     sweeper: process.Name(sweeper.Message),
+    refresher: process.Name(refresher.Message),
     /// The in-memory store, when no durable store is configured.
     memory_custody: Option(process.Name(memory_store.Message)),
     pool: transport.Pool,
@@ -55,6 +57,7 @@ pub fn await_previous_children(
       transport.pool_process(names.pool),
       process.named(names.provider),
       process.named(names.sweeper),
+      process.named(names.refresher),
       optional_process(names.memory_custody),
     ]
     |> list.filter_map(fn(pid) { pid })

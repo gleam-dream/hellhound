@@ -15,7 +15,7 @@ source = "docs/MIGRATION.md"
 [dependencies]
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 gleam_erlang = ">= 1.0.0 and < 2.0.0"
-gleam_otp = ">= 1.0.0 and < 2.0.0"
+gleam_otp = ">= 1.2.0 and < 2.0.0"
 gleam_json = ">= 3.0.0 and < 4.0.0"
 telemetry = ">= 1.4.2 and < 2.0.0"
 exception = ">= 2.1.1 and < 3.0.0"

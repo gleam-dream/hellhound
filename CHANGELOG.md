@@ -3,6 +3,43 @@
 Notable changes to Hellhound. Versions follow semantic versioning; before 1.0 a
 minor version may break compatibility.
 
+## Unreleased
+
+### Breaking
+
+- **Hellhound saves the tokens of a refresh itself.** `RefreshUnconfirmed`,
+  `RefreshRecovery`, `recover_refresh`, `RefreshRecoveryForeign` and
+  `RefreshWaitTimedOut` are removed, and `RefreshInProgress` (`RetryLater`) is
+  added. Delete the code that keeps and repeats a recovery. See the
+  [migration guide](docs/MIGRATION.md#hellhound-saves-the-tokens-of-a-refresh).
+- After a crash during a refresh, the session answers `RefreshInProgress`, or an
+  access token that is still valid, for about two minutes. Then the user signs
+  in again. Before, this happened after about 26 seconds, also when the refresh
+  was only slow.
+- Inside a refresh the provider has at most 30 seconds to answer, also if
+  `config.with_request_timeout` allows more. With a slower provider, the user
+  must sign in again.
+- `stop` waits for a refresh under way: up to 56 seconds with the default
+  timeouts, and at most 76. Before, it waited at most 5 seconds.
+- Requires `gleam_otp` 1.2.0 or later.
+
+### Added
+
+- The telemetry event `[hellhound, unsaved_tokens]` reports what became of new
+  tokens that could not be saved.
+
+### Fixed
+
+- **New tokens of a refresh are no longer left at the provider.** When the
+  store does not have them, because it was silent, the session had ended, or
+  the answer was refused, Hellhound asks the provider to revoke the new refresh
+  token. `unsaved_tokens` reports whether that worked. An access token that came
+  alone expires by itself. When a save may have worked, and the store then stays
+  silent, the refresh token is left, because the session may be using it.
+- A request that is killed during a refresh no longer loses the new tokens.
+- `logout` with `SkipRevocation` also covers a refresh that is under way: its new
+  refresh token is not revoked.
+
 ## 0.6.0
 
 ### Breaking

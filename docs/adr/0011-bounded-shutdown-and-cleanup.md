@@ -2,6 +2,8 @@
 
 <a id="adr-0011"></a>
 
+> **Superseded in part by [ADR 0035](0035-one-process-owns-each-refresh.md):** `stop` waits for a refresh that is under way, up to 56 s with the default timeouts and at most 76 s.
+
 - **Recorded contract:** `stop(Client) -> Nil` requests shutdown and observes supervisor exit for at most five seconds. Expiry is not reported separately. Fetch termination follows owner-death notification; returning does not synchronously join workers or external store effects.
 - **History:** post-Round9 lifecycle implementation in `8c750e5` and `d97d9c8` preserves this public API. Its comments and migration report state the limitation. Older D11 prose claiming the pool is gone when stop returns is superseded by the precise current contract.
 - **Consumer consequence:** an application cannot infer that captured resources may be destroyed immediately solely from Nil. A supervised client belongs to its parent and must be stopped there. Killing an adapter worker cannot undo a database request already accepted.
