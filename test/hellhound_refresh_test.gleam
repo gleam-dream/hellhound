@@ -359,3 +359,37 @@ pub fn an_unconfirmed_reservation_is_reported_as_an_unavailable_store_test() {
   hellhound.stop(client)
   support.provider_stop(provider)
 }
+
+/// The store has no room for the new tokens. The caller hears that they were
+/// not saved, and the provider is asked to revoke them.
+pub fn tokens_that_the_store_refuses_are_revoked_test() {
+  let provider = support.provider_start(support.WithRevocation)
+  let clock = support.clock_new(frozen_now())
+  let #(settings, control) = shared_store(provider, clock)
+  let client = start(settings)
+  let session = logged_in(provider, client)
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.During(
+      fn() { faults.outage_after(control, 0, faults.WritesRefused) },
+      support.Delay(0),
+    ),
+  )
+  let events = process.new_subject()
+  let plan =
+    sinal.subscriptions([
+      sinal.subscription(telemetry.unsaved_tokens(), fn(_, event) {
+        process.send(events, event.outcome)
+      }),
+    ])
+  let assert Ok(_) =
+    sinal.with_subscriptions(plan, fn() {
+      let assert Error(_) = hellhound.refresh(client, session)
+      // `stop` waits for the refresh to end.
+      hellhound.stop(client)
+    })
+  assert process.receive(events, 0) == Ok(telemetry.UnsavedTokensRevoked)
+  assert list.length(support.revoked_tokens(provider)) == 1
+  support.provider_stop(provider)
+}

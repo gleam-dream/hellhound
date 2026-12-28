@@ -260,16 +260,20 @@ pub fn repeated_conflicts_leave_time_to_revoke_test() {
 /// A stop during the provider call also leaves the time to revoke when other
 /// writers come first each time.
 pub fn a_stop_ends_repeated_conflicts_test() {
+  let calling = process.new_subject()
   let #(_, run) =
     start_refresh(
       lasting(60_000),
       1000,
       accepted(Some("rt-2")),
-      faults.outage_after(_, 0, faults.WritesConflict(150)),
+      fn(control) {
+        faults.outage_after(control, 0, faults.WritesConflict(150))
+        process.send(calling, Nil)
+      },
       fn(_) { Ok(Nil) },
     )
   let run = run(Error(refresher.NotRunning))
-  process.sleep(100)
+  let assert Ok(Nil) = process.receive(calling, 5000)
   process.unlink(run.supervisor)
   process.send_exit(run.supervisor)
   assert process.receive(run.events, 3000) == Ok(Revoked("rt-2"))
