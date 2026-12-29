@@ -33,6 +33,10 @@ minor version may break compatibility.
 - `stop` waits for a refresh or a login under way: up to 56 seconds with the default
   timeouts, and at most 76. Before, it waited at most 5 seconds.
 - Requires `gleam_otp` 1.2.0 or later.
+- Requires `http_gun >= 0.6.0 and < 0.7.0` (was `>= 0.4.0 and < 0.6.0`).
+  Hellhound's own functions and limits are the same. An application that uses
+  HTTP Gun itself moves to 0.6 with it. See the
+  [migration guide](docs/MIGRATION.md#hellhound-needs-http-gun-06).
 
 ### Added
 

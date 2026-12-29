@@ -6,6 +6,7 @@ Hellhound 0.7 is not released yet. This section describes what `main` changes.
 | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | [Hellhound saves the tokens of a refresh](#hellhound-saves-the-tokens-of-a-refresh) | Applications that match on `SessionError` or call `recover_refresh`, and everyone who sets a shutdown time |
 | [Hellhound saves the tokens of a login](#hellhound-saves-the-tokens-of-a-login)     | Applications that match on `LoginError` or `Action`, or call `recover_custody`                             |
+| [Hellhound needs HTTP Gun 0.6](#hellhound-needs-http-gun-06)                        | Applications that use HTTP Gun themselves                                                                  |
 
 ## Hellhound saves the tokens of a refresh
 
@@ -88,6 +89,12 @@ If you handle `LoginError` through `login_error_action`, you need no new branch.
 - **With a provider that needs more than 30 s** for a token request, a login fails, also if `config.with_login_timeout` allows more.
 
 **Upgrade.** Stored sessions are unchanged, and nodes on 0.6 and 0.7 can share a store. `stop` waits for a login under way within the time given above for a refresh.
+
+## Hellhound needs HTTP Gun 0.6
+
+**What changed.** Hellhound needs `http_gun >= 0.6.0 and < 0.7.0`. No Hellhound function exposes an HTTP Gun type, and the limits on provider replies are the same.
+
+**What to do.** If your application uses HTTP Gun itself, move your own requirement to the same range. In HTTP Gun 0.6, `http_gun.with_body_limit` takes no overflow argument and bounds every response, also a streamed one. The [HTTP Gun changelog](https://github.com/gleam-dream/http_gun/blob/main/CHANGELOG.md) shows what to change.
 
 # Migrating from Hellhound 0.5 to 0.6
 
