@@ -2,6 +2,7 @@
 //// a client that stops. Everything goes through the public functions.
 
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{Some}
@@ -233,10 +234,10 @@ pub fn a_late_answer_about_a_new_key_does_not_end_the_session_test() {
 }
 
 @external(erlang, "sys", "suspend")
-fn suspend(pid: process.Pid) -> Dynamic
+fn suspend(pid: process.Pid) -> atom.Atom
 
 @external(erlang, "sys", "resume")
-fn resume(pid: process.Pid) -> Dynamic
+fn resume(pid: process.Pid) -> atom.Atom
 
 /// End every process of the client at once.
 fn kill(client: hellhound.Client) -> Nil {
