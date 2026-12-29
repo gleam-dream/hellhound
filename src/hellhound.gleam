@@ -2699,7 +2699,9 @@ fn refresh_job(
   )
 }
 
-/// The backend for a token request, which has `left_ms` in all.
+/// The backend for a token request and the check of its answer, which have
+/// `left_ms` in all. The wait for the keys is a second longer than the request
+/// for them, so a late answer is still heard.
 fn owned_backend(client: Client, left_ms: Int) -> native.Client {
   native.within_steps(
     client.backend,
@@ -2837,7 +2839,7 @@ fn call_provider(
     let reason = quarantine_reason(ResponseRejected(problem))
     refresher.Refused(brought:, reason:)
   }
-  let backend = owned_backend(client, client.settings.request_timeout_ms)
+  let backend = owned_backend(client, owner_steps(client.settings).call_ms)
   case native.refresh(backend, refresh_token: dispatch.refresh_token) {
     protocol.Issued(brought:, answer: Ok(response)) ->
       case accept_refresh(client, dispatch, response) {

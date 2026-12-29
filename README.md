@@ -465,7 +465,8 @@ configuration alone supplies no introspection credentials.
   and the user signs in again.
 - The provider has at most 30 s to answer a request, and the store 5 s to answer
   a call. `hellhound.new` refuses a longer `config.with_request_timeout` or
-  `config.with_store_timeout`. With a slower provider, the user signs in again.
+  `config.with_store_timeout`. When a slower provider does not answer a login or
+  a refresh in time, the user signs in again.
 - Provider traffic uses verified HTTPS and public destinations by default.
   Login checks issuer, audience, nonce and callback matching. Register every
   allowed callback address with the provider.

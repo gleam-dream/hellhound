@@ -199,6 +199,45 @@ pub fn the_longest_timeouts_bound_the_hold_test() {
   )
 }
 
+/// The provider has a new signing key, and the answer about it comes a little
+/// later than the request timeout. The wait for the keys has a second more than
+/// the request for them, so the user is not signed out.
+pub fn a_late_answer_about_a_new_key_does_not_end_the_session_test() {
+  let provider = support.provider_start(support.Standard)
+  let client =
+    start(
+      settings(provider)
+      |> config.with_request_timeout(duration.milliseconds(500)),
+    )
+  let session = logged_in(provider, client)
+  let assert Ok(cache) = process.named(client.names.provider)
+  support.rotate_key(provider)
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.During(
+      fn() {
+        suspend(cache)
+        process.spawn_unlinked(fn() {
+          process.sleep(800)
+          resume(cache)
+        })
+        Nil
+      },
+      support.Delay(0),
+    ),
+  )
+  let assert Ok(_) = hellhound.refresh(client, session)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+@external(erlang, "sys", "suspend")
+fn suspend(pid: process.Pid) -> Dynamic
+
+@external(erlang, "sys", "resume")
+fn resume(pid: process.Pid) -> Dynamic
+
 /// End every process of the client at once.
 fn kill(client: hellhound.Client) -> Nil {
   let assert Ok(refreshes) = process.named(client.names.token_owners)
