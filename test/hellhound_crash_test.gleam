@@ -48,14 +48,18 @@ pub fn a_crash_shows_no_secret_test() {
   let before = running()
   let assert Ok(key) =
     config.sealing_key(<<"SENTINEL-SEALING-KEY-0123456789A":utf8>>)
-  let client =
-    settings(provider)
-    |> config.with_custody_store(store)
-    |> config.with_sealing_key(key)
-    |> start
-  // The test process must outlive this client.
-  let assert Ok(tree) = process.named(client.names.supervisor)
-  process.unlink(tree)
+  let started = fn() {
+    let client =
+      settings(provider)
+      |> config.with_custody_store(store)
+      |> config.with_sealing_key(key)
+      |> start
+    // The test process must outlive this client.
+    let assert Ok(tree) = process.named(client.names.supervisor)
+    process.unlink(tree)
+    #(client, tree)
+  }
+  let #(client, tree) = started()
   let session = logged_in(provider, client)
   let tokens = hellhound_stored_tokens.of(client, session)
   let assert Some(refresh_token) = tokens.refresh_token
@@ -87,7 +91,11 @@ pub fn a_crash_shows_no_secret_test() {
   assert crashed >= 4
   assert list.filter(secrets, captured) == []
 
-  // The same during the code exchange of a login.
+  // The same during the code exchange of a login. The crashed client may still
+  // be restarting, so this is another one.
+  process.kill(tree)
+  let before = running()
+  let #(client, tree) = started()
   let assert Ok(redirect) =
     hellhound.begin_login(client, hellhound.default_login())
   let url = hellhound.login_url(redirect)
