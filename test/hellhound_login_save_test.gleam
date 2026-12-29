@@ -222,6 +222,47 @@ pub fn a_late_start_does_not_send_the_code_test() {
   assert end(login) == []
 }
 
+/// The client's processes do not answer, so nothing was sent: the user can try
+/// again. Nothing is sent later either.
+pub fn a_login_that_cannot_start_sends_nothing_test() {
+  let login = login(support.WithRevocation, duration.seconds(10))
+  let assert Ok(owners) = process.named(login.client.names.token_owners)
+  suspend(owners)
+  assert hellhound.complete_login(login.client, login.callback)
+    == Error(hellhound.ProviderUnavailableBeforeExchange(
+      hellhound.ProviderNotReady,
+    ))
+  resume(owners)
+  process.sleep(300)
+  assert support.token_requests(login.provider) == 0
+  assert end(login) == []
+}
+
+/// The process ends during the exchange. The code may be used, and the caller
+/// hears that.
+pub fn a_lost_process_is_an_unknown_outcome_test() {
+  let login = login(support.WithRevocation, duration.seconds(10))
+  let assert Ok(owners) = process.named(login.client.names.token_owners)
+  support.script(
+    login.provider,
+    support.Code("save-code"),
+    support.During(
+      fn() {
+        list.each(which_children(owners), fn(child) { process.kill(child.1) })
+      },
+      support.Delay(500),
+    ),
+  )
+  assert hellhound.complete_login(login.client, login.callback)
+    == Error(hellhound.ExchangeOutcomeUnknown)
+  let _ = end(login)
+}
+
+@external(erlang, "supervisor", "which_children")
+fn which_children(
+  of: process.Pid,
+) -> List(#(atom.Atom, process.Pid, atom.Atom, atom.Atom))
+
 /// Stopping the client does not wait for the store: one more save, then the
 /// token is revoked and the caller hears that the login failed.
 pub fn a_stop_ends_the_repeated_saves_test() {
