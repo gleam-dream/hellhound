@@ -81,7 +81,7 @@ If you handle `LoginError` through `login_error_action`, you need no new branch.
 
 **What users can notice**
 
-- **When the store is down**, a login waits until it answers, at most for the login timeout (`config.with_login_timeout`, 30 s by default). Before, it failed after the store timeout (5 s by default), unless the application called `recover_custody`. Set a shorter login timeout if your users should hear sooner.
+- **When the store is down**, a login waits until it answers, for about the login timeout (`config.with_login_timeout`, 30 s by default). A save that has started may end after it. Before, it failed after the store timeout (5 s by default), unless the application called `recover_custody`. Set a shorter login timeout if your users should hear sooner.
 - **When the store stays down**, Hellhound asks the provider to revoke the refresh token of that login. At some providers a revocation also signs the user out on other devices. `[hellhound, unsaved_tokens]` reports what became of the token.
 - **With a provider that needs more than 30 s** for a token request, a login fails, also if `config.with_request_timeout` and `config.with_login_timeout` allow more.
 

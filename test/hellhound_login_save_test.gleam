@@ -2,6 +2,7 @@
 //// repeats a save that was not confirmed, and revokes the refresh token when
 //// the login ends without a session.
 
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/http/request.{type Request}
 import gleam/list
@@ -57,12 +58,13 @@ fn end(login: Login) -> List(String) {
 }
 
 /// What became of the tokens that logins could not save while `run` ran.
-fn unsaved(run: fn() -> Nil) -> List(telemetry.UnsavedTokens) {
+/// Each event comes with its duration in milliseconds.
+fn unsaved(run: fn() -> Nil) -> List(#(Int, telemetry.UnsavedTokens)) {
   let events = process.new_subject()
   let plan =
     sinal.subscriptions([
-      sinal.subscription(telemetry.unsaved_tokens(), fn(_, event) {
-        process.send(events, event)
+      sinal.subscription(telemetry.unsaved_tokens(), fn(measured, event) {
+        process.send(events, #(measured.duration_ms, event))
       }),
     ])
   let assert Ok(_) = sinal.with_subscriptions(plan, run)
@@ -121,13 +123,14 @@ pub fn a_login_that_cannot_be_saved_revokes_its_token_test() {
       // `stop` waits for the revocation.
       hellhound.stop(login.client)
     })
-  assert reported
-    == [
-      telemetry.UnsavedTokens(
-        outcome: telemetry.UnsavedTokensRevoked,
-        correlation: Some(correlation),
-      ),
-    ]
+  let assert [#(duration_ms, event)] = reported
+  assert event
+    == telemetry.UnsavedTokens(
+      outcome: telemetry.UnsavedTokensRevoked,
+      correlation: Some(correlation),
+    )
+  // It counts from the start of the exchange, with the repeated saves.
+  assert duration_ms >= 1000
   let issued = support.refresh_tokens(login.provider)
   assert list.length(issued) == 1
   assert end(login) == issued
@@ -195,6 +198,28 @@ pub fn a_request_cancelled_during_the_save_does_not_leave_its_token_test() {
   hellhound.stop(client)
   assert list.length(support.revoked_tokens(provider)) == 1
   support.provider_stop(provider)
+}
+
+@external(erlang, "sys", "suspend")
+fn suspend(pid: process.Pid) -> atom.Atom
+
+@external(erlang, "sys", "resume")
+fn resume(pid: process.Pid) -> atom.Atom
+
+/// The process of the login starts late. The code is not sent when the login
+/// timeout is already over.
+pub fn a_late_start_does_not_send_the_code_test() {
+  let login = login(support.WithRevocation, duration.milliseconds(200))
+  let assert Ok(owners) = process.named(login.client.names.token_owners)
+  suspend(owners)
+  process.spawn(fn() {
+    process.sleep(500)
+    resume(owners)
+  })
+  assert hellhound.complete_login(login.client, login.callback)
+    == Error(hellhound.LoginTimedOut)
+  assert support.token_requests(login.provider) == 0
+  assert end(login) == []
 }
 
 /// Stopping the client does not wait for the store: one more save, then the

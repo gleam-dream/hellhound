@@ -42,6 +42,7 @@
 //// `describe_*` functions.
 
 import gleam/bit_array
+import gleam/bool
 import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -1435,6 +1436,7 @@ fn exchange(
   deadline: Int,
 ) -> Result(Session, LoginError) {
   let not_sent = ProviderUnavailableBeforeExchange(ProviderNotReady)
+  let started = secure.monotonic_ms()
   let job =
     login_exchange.Job(
       custody: owned_custody(client),
@@ -1451,7 +1453,7 @@ fn exchange(
       },
       not_sent:,
       revoke: revoke_owned(client, _),
-      ended: report_end(client, secure.monotonic_ms(), _),
+      ended: report_end(client, started, _),
     )
   case login_exchange.run(client.names.token_owners, job) {
     Ok(login_exchange.Saved(login: #(identity, reference), revision:)) ->
@@ -1470,6 +1472,8 @@ fn call_exchange(
   deadline: Int,
 ) -> Result(#(VerifiedIdentity, custody.Install), LoginError) {
   let left = deadline - secure.monotonic_ms()
+  // The process may have started late.
+  use <- bool.guard(left <= 0, Error(LoginTimedOut))
   use response <- result.try(
     native.exchange_code(
       owned_backend(client, left),

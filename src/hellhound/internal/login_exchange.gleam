@@ -71,17 +71,17 @@ fn work(
     Refused(refused) -> process.send(answer, NotAccepted(refused))
     Accepted(login:, install:) -> {
       let saved = save(job, caller, install, stop)
-      process.send(answer, case saved {
-        Ok(revision) -> Saved(login:, revision:)
-        Error(Nil) -> NotSaved
-      })
-      case saved {
-        Ok(_) ->
-          case process.is_alive(caller) {
-            True -> job.ended(token_owner.Settled)
-            False -> give_up(job, install, stop)
-          }
-        Error(Nil) -> give_up(job, install, stop)
+      // Asked before the answer: a caller may end as soon as it has the
+      // session.
+      case saved, process.is_alive(caller) {
+        Ok(revision), True -> {
+          process.send(answer, Saved(login:, revision:))
+          job.ended(token_owner.Settled)
+        }
+        _, _ -> {
+          process.send(answer, NotSaved)
+          give_up(job, install, stop)
+        }
       }
     }
   }

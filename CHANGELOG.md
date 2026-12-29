@@ -46,9 +46,9 @@ minor version may break compatibility.
   alone expires by itself. When a save may have worked, and the store then stays
   silent, the refresh token is left, because the session may be using it.
 - A request that is killed during a refresh no longer loses the new tokens.
-- A short outage of the store no longer fails a login, and a login that is not
-  saved, or whose web request was killed, no longer leaves a valid refresh token
-  at the provider.
+- A short outage of the store no longer fails a login. When a login is not saved,
+  or its web request was killed, Hellhound asks the provider to revoke the new
+  refresh token. `unsaved_tokens` reports whether that worked.
 - `logout` with `SkipRevocation` also covers a refresh that is under way: its new
   refresh token is not revoked.
 - PostgreSQL adapter: a write that PostgreSQL rolled back, for example after a
