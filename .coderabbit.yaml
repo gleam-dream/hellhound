@@ -246,9 +246,7 @@ reviews:
           `login_response`, the login cookie, `complete_login` and
           `callback_response`.
         - Flag a `case` on an `Action` that does not name `Reauthenticate`,
-          `RetryLater`, `Recover`, `FixConfiguration` and `RejectRequest`, and
-          `Recover` handled with a fresh token exchange instead of
-          `recover_custody` or `recover_refresh`.
+          `RetryLater`, `FixConfiguration` and `RejectRequest`.
         - Flag `ProviderNotReady` unhandled where discovery is supervised.
         - Flag an outgoing request made for a signed-in user that is
           authorized without restoring the session and calling

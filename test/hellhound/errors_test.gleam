@@ -28,9 +28,7 @@ pub fn every_login_error_describes_itself_and_has_an_action_test() {
     hellhound.ExchangeOutcomeUnknown,
     hellhound.IdentityRejected(hellhound.NonceMismatch),
     hellhound.LoginTimedOut,
-    hellhound.RecoveryForeign,
-    hellhound.RecoveryEnded,
-    hellhound.RecoveryExpired,
+    hellhound.LoginNotSaved,
   ]
   list.each(errors, fn(error) {
     assert hellhound.describe_login_error(error) != ""

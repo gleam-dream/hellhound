@@ -12,14 +12,23 @@ minor version may break compatibility.
   `RefreshWaitTimedOut` are removed, and `RefreshInProgress` (`RetryLater`) is
   added. Delete the code that keeps and repeats a recovery. See the
   [migration guide](docs/MIGRATION.md#hellhound-saves-the-tokens-of-a-refresh).
+- **Hellhound saves the tokens of a login itself.** `complete_login` repeats a
+  save that the store did not confirm until the login timeout is over. Then it
+  returns the new error `LoginNotSaved` (`Reauthenticate`) and asks the provider
+  to revoke the refresh token. `CustodyUnconfirmed`, `CustodyRecovery`,
+  `recover_custody`, `RecoveryForeign`, `RecoveryEnded`, `RecoveryExpired` and
+  the action `Recover` are removed. Delete the code that calls `recover_custody`.
+  See the [migration guide](docs/MIGRATION.md#hellhound-saves-the-tokens-of-a-login).
+- The telemetry outcome `custody_unconfirmed` (`LoginCustodyUnconfirmed`) of a
+  login is now `not_saved` (`LoginNotSaved`).
 - After a crash during a refresh, the session answers `RefreshInProgress`, or an
   access token that is still valid, for about two minutes. Then the user signs
   in again. Before, this happened after about 26 seconds, also when the refresh
   was only slow.
-- Inside a refresh the provider has at most 30 seconds to answer, also if
-  `config.with_request_timeout` allows more. With a slower provider, the user
-  must sign in again.
-- `stop` waits for a refresh under way: up to 56 seconds with the default
+- Inside a refresh or a login the provider has at most 30 seconds to answer a
+  token request, also if `config.with_request_timeout` allows more. With a slower
+  provider, a refresh makes the user sign in again, and a login fails.
+- `stop` waits for a refresh or a login under way: up to 56 seconds with the default
   timeouts, and at most 76. Before, it waited at most 5 seconds.
 - Requires `gleam_otp` 1.2.0 or later.
 
@@ -37,6 +46,9 @@ minor version may break compatibility.
   alone expires by itself. When a save may have worked, and the store then stays
   silent, the refresh token is left, because the session may be using it.
 - A request that is killed during a refresh no longer loses the new tokens.
+- A short outage of the store no longer fails a login. When a login is not saved,
+  or its web request was killed, Hellhound asks the provider to revoke the new
+  refresh token. `unsaved_tokens` reports whether that worked.
 - `logout` with `SkipRevocation` also covers a refresh that is under way: its new
   refresh token is not revoked.
 - PostgreSQL adapter: a write that PostgreSQL rolled back, for example after a

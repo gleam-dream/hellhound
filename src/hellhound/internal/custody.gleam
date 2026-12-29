@@ -4,9 +4,8 @@
 //// transition is a compare-and-set on the record's version, so any number of
 //// processes or nodes may share one store:
 ////
-//// - `install` inserts the record a login command names; resubmitting the
-////   same command returns the same receipt, and a command older than the
-////   retention horizon is refused;
+//// - `install` inserts the record a login command names, and may be repeated:
+////   the same command returns the same receipt;
 //// - `reserve` marks the refresh token as held by one refresh until a time.
 ////   Only a reservation authorises a provider call. When the time passes
 ////   without a report, the token is never released: the provider may have
@@ -14,7 +13,7 @@
 //// - `report` records how that refresh ended, and may be repeated;
 //// - `abandon` gives up a save that was never confirmed;
 //// - `remove` replaces the session with a tombstone kept for the retention
-////   horizon, so a late install recovery cannot bring it back.
+////   horizon, so a repeated install cannot bring it back.
 ////
 //// Two facts have two types. `Fresh` is what the provider has issued, and
 //// `SessionToken` is what the store has. Only this module turns the first into
@@ -93,7 +92,7 @@ fn refresh_token_for_provider(token: String) -> ForProvider {
   ForProvider(token: redacted.new(token), hint: "refresh_token")
 }
 
-/// What a refresh leaves valid at the provider when it is not saved.
+/// What a token answer leaves valid at the provider when it is not saved.
 pub type Brought {
   NewRefreshToken(ForProvider)
   /// No refresh token, or the one that was sent. Without a stated lifetime,
@@ -113,6 +112,15 @@ pub fn brought(
         False -> NewRefreshToken(refresh_token_for_provider(token))
       }
     None -> OnlyAccessToken(lifetime_stated:)
+  }
+}
+
+/// What a login leaves valid at the provider when it is not saved.
+pub fn issued(fresh: Fresh) -> Brought {
+  let tokens = redacted.reveal(fresh.tokens)
+  case tokens.refresh_token {
+    Some(token) -> NewRefreshToken(refresh_token_for_provider(token))
+    None -> OnlyAccessToken(lifetime_stated: tokens.expires_at != None)
   }
 }
 
@@ -186,8 +194,7 @@ pub type Custody {
     clock: fn() -> Int,
     absolute: Int,
     idle: Int,
-    /// How long tombstones and install receipts are kept, and how old an
-    /// install command may be.
+    /// How long tombstones and install receipts are kept.
     retention: Int,
     /// The in-memory store's epoch, which prefixes its references.
     epoch: Option(fn() -> Result(String, StoreError)),
@@ -592,57 +599,46 @@ pub type Install {
 pub type InstallReply {
   /// Installed now, or the receipt of an earlier identical installation.
   Installed(revision: Int)
-  /// The command was installed and its session has since ended.
-  InstallEnded
-  /// The command is older than the retention horizon.
-  InstallExpired
   /// The store may or may not have installed it.
-  InstallUnknown
+  InstallUnconfirmed
 }
 
 pub fn install(custody: Custody, command: Install) -> InstallReply {
   let now = custody.clock()
-  case now - command.issued_at > custody.retention {
-    True -> InstallExpired
-    False -> {
-      let tokens = redacted.reveal(command.tokens.tokens)
-      let entry =
-        Entry(
-          provider: command.provider,
-          install: command.command_id,
-          identity: command.identity,
-          evidence: command.evidence,
-          tokens: Tokens(..tokens, scopes: case tokens.scopes {
-            [] -> command.requested_scopes
-            stated -> stated
-          }),
-          revision: 1,
-          refresh: Ready,
-          created_at: command.issued_at,
-          last_used_at: now,
-          publications: [],
-        )
-      let record =
-        Record(
-          key: key(command.reference),
-          version: 1,
-          expires_at: timestamp.from_unix_seconds(record_expiry(custody, entry)),
-          sealed: seal(custody, key(command.reference), 1, Live(entry)),
-        )
-      case port.put(custody.port, record, store.Absent) {
-        Ok(store.Written) -> Installed(1)
-        Ok(store.VersionConflict) ->
-          case read(custody, command.reference) {
-            Ok(Some(#(Live(existing), _)))
-              if existing.install == command.command_id
-            -> Installed(existing.revision)
-            Ok(Some(_)) -> InstallEnded
-            Ok(None) -> InstallUnknown
-            Error(_) -> InstallUnknown
-          }
-        Error(_) -> InstallUnknown
+  let tokens = redacted.reveal(command.tokens.tokens)
+  let entry =
+    Entry(
+      provider: command.provider,
+      install: command.command_id,
+      identity: command.identity,
+      evidence: command.evidence,
+      tokens: Tokens(..tokens, scopes: case tokens.scopes {
+        [] -> command.requested_scopes
+        stated -> stated
+      }),
+      revision: 1,
+      refresh: Ready,
+      created_at: command.issued_at,
+      last_used_at: now,
+      publications: [],
+    )
+  let record =
+    Record(
+      key: key(command.reference),
+      version: 1,
+      expires_at: timestamp.from_unix_seconds(record_expiry(custody, entry)),
+      sealed: seal(custody, key(command.reference), 1, Live(entry)),
+    )
+  case port.put(custody.port, record, store.Absent) {
+    Ok(store.Written) -> Installed(1)
+    Ok(store.VersionConflict) ->
+      case read(custody, command.reference) {
+        Ok(Some(#(Live(existing), _)))
+          if existing.install == command.command_id
+        -> Installed(existing.revision)
+        _ -> InstallUnconfirmed
       }
-    }
+    Error(_) -> InstallUnconfirmed
   }
 }
 

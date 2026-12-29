@@ -121,14 +121,7 @@ fn complete(
   context: Context,
   callback: http_request.Request(String),
 ) -> Response {
-  let completed = case hellhound.complete_login(context.client, callback) {
-    // Installation unconfirmed: resubmit once; the code is not exchanged
-    // again.
-    Error(hellhound.CustodyUnconfirmed(recovery)) ->
-      hellhound.recover_custody(context.client, recovery)
-    other -> other
-  }
-  case completed {
+  case hellhound.complete_login(context.client, callback) {
     Ok(session) ->
       // Userinfo is fetched after every login; a subject mismatch rejects it.
       case hellhound.userinfo(context.client, session) {
@@ -181,8 +174,7 @@ pub fn login_failure(error: hellhound.LoginError) -> AppFailure {
   case hellhound.login_error_action(error) {
     hellhound.Reauthenticate -> RetryLogin(reason)
     hellhound.RejectRequest -> BadRequest(reason)
-    hellhound.RetryLater | hellhound.Recover | hellhound.FixConfiguration ->
-      TryLater(reason)
+    hellhound.RetryLater | hellhound.FixConfiguration -> TryLater(reason)
   }
 }
 
@@ -308,7 +300,7 @@ fn refresh(request: Request, context: Context) -> Response {
         Error(error) ->
           case hellhound.session_error_action(error) {
             hellhound.Reauthenticate -> "reauthenticate"
-            hellhound.RetryLater | hellhound.Recover -> "retry-later"
+            hellhound.RetryLater -> "retry-later"
             hellhound.FixConfiguration | hellhound.RejectRequest -> "error"
           }
       }

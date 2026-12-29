@@ -88,24 +88,6 @@ fn durable(provider: support.Provider) -> #(hellhound.Client, faults.Control) {
   #(client, control)
 }
 
-pub fn installation_recovery_does_not_inspect_tokens_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(client, control) = durable(provider)
-  let assert Ok(redirect) =
-    hellhound.begin_login(client, hellhound.default_login())
-  let request = authorize(provider, redirect, "inspect-recovery-code")
-  faults.lose_ack_of(control, 1)
-  let assert Error(hellhound.CustodyUnconfirmed(recovery)) =
-    hellhound.complete_login(client, request)
-  let assert Ok(session) = hellhound.recover_custody(client, recovery)
-  assert_hidden(recovery, [
-    hellhound.session_reference(session),
-    ..tokens_of(client, session)
-  ])
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
 pub fn configuration_and_credentials_do_not_inspect_test() {
   let provider = support.provider_start(support.Standard)
   let jwk = support.client_private_jwk()

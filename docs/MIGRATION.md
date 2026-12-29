@@ -5,6 +5,7 @@ Hellhound 0.7 is not released yet. This section describes what `main` changes.
 | Change                                                                              | Who must act                                                                                               |
 | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | [Hellhound saves the tokens of a refresh](#hellhound-saves-the-tokens-of-a-refresh) | Applications that match on `SessionError` or call `recover_refresh`, and everyone who sets a shutdown time |
+| [Hellhound saves the tokens of a login](#hellhound-saves-the-tokens-of-a-login)     | Applications that match on `LoginError` or `Action`, or call `recover_custody`                             |
 
 ## Hellhound saves the tokens of a refresh
 
@@ -35,7 +36,7 @@ case hellhound.access_token(client, session) {
 }
 ```
 
-No session error has the action `Recover` any more. Keep the branch for logins: `CustodyUnconfirmed` and `recover_custody` are unchanged.
+The action `Recover` no longer exists, because a login [saves its own tokens](#hellhound-saves-the-tokens-of-a-login) too.
 
 **What users can notice**
 
@@ -48,6 +49,43 @@ No session error has the action `Recover` any more. Keep the branch for logins: 
 **If you turned revocation off** with `SkipRevocation` at logout, that now also covers a refresh under way. Its new refresh token is then neither saved nor revoked, and stays valid at the provider until it expires. One exception: when the store is silent until the refresh gives up, Hellhound cannot read of the logout and can ask the provider to revoke the token. The application does not receive it. `[hellhound, unsaved_tokens]` reports this as `refresh_token_left_at_logout`, and a revoked token as `revoked`.
 
 **Upgrade.** Nodes on 0.5, 0.6 and 0.7 can share a store. While nodes on 0.6 or older still run, they report a refresh of a 0.7 node as lost only after its longer time. A logout on a 0.6 node does not record `SkipRevocation`, so a refresh under way on a 0.7 node revokes.
+
+## Hellhound saves the tokens of a login
+
+**What changed.** When the store does not confirm the session of a new login, `complete_login` repeats the save until the login timeout is over. The application no longer receives a value to submit again.
+
+| 0.6                                                   | 0.7                                                         |
+| ----------------------------------------------------- | ----------------------------------------------------------- |
+| `CustodyUnconfirmed(recovery)` (`Recover`)            | `LoginNotSaved` (`Reauthenticate`), after the login timeout |
+| `CustodyRecovery`, `recover_custody`                  | removed                                                     |
+| `RecoveryForeign`, `RecoveryEnded`, `RecoveryExpired` | removed                                                     |
+| `Recover`                                             | removed                                                     |
+| the telemetry outcome `custody_unconfirmed`           | `not_saved`; `[hellhound, unsaved_tokens]` follows          |
+
+**Why.** Every application had to know about the second step. One that treated the error like any other failed the login and left a valid refresh token at the provider. So did a web request that was cancelled between the code exchange and the save.
+
+**What to do.** Delete the call to `recover_custody`, and the branch for `Recover` in each `case` on an `Action`:
+
+```gleam
+// 0.6
+let completed = case hellhound.complete_login(client, request) {
+  Error(hellhound.CustodyUnconfirmed(recovery)) ->
+    hellhound.recover_custody(client, recovery)
+  other -> other
+}
+// 0.7
+let completed = hellhound.complete_login(client, request)
+```
+
+If you handle `LoginError` through `login_error_action`, you need no new branch. The user signs in again.
+
+**What users can notice**
+
+- **When the store is down**, a login waits until it answers, for about the login timeout (`config.with_login_timeout`, 30 s by default). A save that has started may end after it, and your telemetry handlers run before the login returns, so do not use this timeout as an exact deadline of the request. Before, it failed after the store timeout (5 s by default), unless the application called `recover_custody`. Set a shorter login timeout if your users should hear sooner.
+- **When the store stays down**, Hellhound asks the provider to revoke the refresh token of that login. At some providers a revocation also signs the user out on other devices. `[hellhound, unsaved_tokens]` reports what became of the token.
+- **With a provider that needs more than 30 s** for a token request, a login fails, also if `config.with_request_timeout` and `config.with_login_timeout` allow more.
+
+**Upgrade.** Stored sessions are unchanged, and nodes on 0.6 and 0.7 can share a store. `stop` waits for a login under way within the time given above for a refresh.
 
 # Migrating from Hellhound 0.5 to 0.6
 
