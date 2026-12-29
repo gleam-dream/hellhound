@@ -40,7 +40,7 @@
 //// | provider response body | 1 MiB | `with_max_response_bytes` |
 //// | startup discovery, keys and previous-process cleanup | 15 s | `with_startup_timeout` |
 //// | store call | 5 s | `with_store_timeout` |
-//// | `complete_login`, end to end | 30 s | `with_login_timeout` |
+//// | `complete_login`: send the code and start the last save | 30 s | `with_login_timeout` |
 //// | pending login | 10 min | `with_login_lifetime` |
 //// | session | 12 h absolute, 1 h idle | `with_session_lifetime` |
 //// | clock tolerance (`iat`, `nbf`, `auth_time`; never `exp`) | 5 s | `with_clock_tolerance` |

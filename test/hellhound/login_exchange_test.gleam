@@ -136,8 +136,21 @@ fn end_of(run: Run) -> token_owner.End {
 /// Nobody can receive the session any more, so the saves are not repeated
 /// until the login timeout.
 pub fn an_ended_caller_ends_the_repeated_saves_test() {
-  let run = start(unsaved(60_000))
-  process.sleep(300)
+  let #(inner, _) = faults.memory()
+  let failed = process.new_subject()
+  let store =
+    store.new(
+      get: store.get(inner, _),
+      put: fn(_, _) {
+        process.send(failed, Nil)
+        Error(store.StoreUnavailable)
+      },
+      delete_expired: store.delete_expired(inner, _),
+    )
+  let run = start(Login(..unsaved(60_000), store:))
+  // The second save: they are being repeated.
+  let assert Ok(Nil) = process.receive(failed, 5000)
+  let assert Ok(Nil) = process.receive(failed, 5000)
   process.kill(run.caller)
   assert process.receive(run.events, 3000) == Ok(Revoked("rt-1"))
   assert end_of(run) == token_owner.RefreshTokenRevoked
