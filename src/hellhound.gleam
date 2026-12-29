@@ -1234,8 +1234,10 @@ pub type IdentityProblem {
 /// Order: parse strictly; open the login cookie named by the callback's
 /// state; check its issuer, client id and expiry and the callback's `iss`;
 /// exchange the code with the sealed PKCE verifier; verify the identity;
-/// save the session. The whole operation is bounded by the login timeout
-/// (default 30 s).
+/// save the session. The login timeout (default 30 s) bounds when the code may
+/// be sent and when a save may start. A save already under way can be confirmed
+/// after it, and the caller then receives the session. Telemetry handlers run
+/// before this function returns.
 ///
 /// The exchange and the save run in a process of the client, not in the
 /// caller's. It repeats a save that the store did not confirm. When the login

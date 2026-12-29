@@ -422,10 +422,10 @@ pub fn with_store_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, store_timeout_ms: duration.to_milliseconds(timeout))
 }
 
-/// One bound on `complete_login`: the code exchange, key refreshes and the save
-/// of the session together. A save that the store did not confirm is repeated
-/// until then, so this is also how long a user waits when the store is down.
-/// Between 1 ms and 10 minutes; default 30 s.
+/// The time in which `complete_login` may send the code and start a save of the
+/// session. A save that the store did not confirm is repeated until then, so
+/// this is also about how long a user waits when the store is down; a save
+/// already under way can end later. Between 1 ms and 10 minutes; default 30 s.
 pub fn with_login_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, login_timeout_ms: duration.to_milliseconds(timeout))
 }
