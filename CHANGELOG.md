@@ -25,9 +25,11 @@ minor version may break compatibility.
   access token that is still valid, for about two minutes. Then the user signs
   in again. Before, this happened after about 26 seconds, also when the refresh
   was only slow.
-- Inside a refresh or a login the provider has at most 30 seconds to answer a
-  token request, also if `config.with_request_timeout` allows more. With a slower
-  provider, a refresh makes the user sign in again, and a login fails.
+- `config.with_request_timeout` accepts at most 30 seconds (before: 5 minutes),
+  and `config.with_store_timeout` at most 5 seconds (before: 10 minutes).
+  `hellhound.new` answers `InvalidLimit` for more. A refresh holds its session
+  for these times, and `stop` waits for them. With a provider that needs longer
+  for a token request, a refresh makes the user sign in again, and a login fails.
 - `stop` waits for a refresh or a login under way: up to 56 seconds with the default
   timeouts, and at most 76. Before, it waited at most 5 seconds.
 - Requires `gleam_otp` 1.2.0 or later.

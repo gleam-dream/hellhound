@@ -146,6 +146,26 @@ pub fn limits_name_their_setter_test() {
   })
 }
 
+/// A longer timeout could not be kept while a login or a refresh holds tokens,
+/// so it is refused instead of being cut there.
+pub fn a_timeout_that_cannot_be_kept_is_refused_test() {
+  let milliseconds = duration.milliseconds
+  let request = fn(ms) {
+    errors(base() |> config.with_request_timeout(milliseconds(ms)))
+  }
+  assert request(30_000) == []
+  assert request(30_001) == [config.InvalidLimit(config.RequestTimeout)]
+  let store = fn(ms) {
+    errors(base() |> config.with_store_timeout(milliseconds(ms)))
+  }
+  assert store(5000) == []
+  assert store(5001) == [config.InvalidLimit(config.StoreTimeout)]
+  assert config.describe_config_error(config.InvalidLimit(config.RequestTimeout))
+    == "with_request_timeout must be between 1 ms and 30 s"
+  assert config.describe_config_error(config.InvalidLimit(config.StoreTimeout))
+    == "with_store_timeout must be between 1 ms and 5 s"
+}
+
 pub fn issuer_validation_test() {
   let check = fn(issuer) {
     !list.contains(

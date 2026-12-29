@@ -2,6 +2,7 @@
 //// a client that stops. Everything goes through the public functions.
 
 import gleam/dynamic.{type Dynamic}
+import gleam/erlang/atom
 import gleam/erlang/process
 import gleam/list
 import gleam/option.{Some}
@@ -186,19 +187,57 @@ pub fn another_node_hears_of_a_dead_node_test() {
   node_death(fn(settings) { settings }, held: 90, ended: 98)
 }
 
-/// The largest timeouts do not make a crash block the session for longer than
-/// about two minutes.
-pub fn long_timeouts_do_not_lengthen_the_hold_test() {
+/// With the longest timeouts a crash blocks the session for about two minutes.
+pub fn the_longest_timeouts_bound_the_hold_test() {
   node_death(
     fn(settings) {
       settings
-      |> config.with_request_timeout(duration.minutes(5))
-      |> config.with_store_timeout(duration.minutes(10))
+      |> config.with_request_timeout(duration.seconds(30))
+      |> config.with_store_timeout(duration.seconds(5))
     },
     held: 110,
     ended: 118,
   )
 }
+
+/// The provider has a new signing key, and the answer about it comes a little
+/// later than the request timeout. The wait for the keys has a second more than
+/// the request for them, so the user is not signed out.
+pub fn a_late_answer_about_a_new_key_does_not_end_the_session_test() {
+  let provider = support.provider_start(support.Standard)
+  let client =
+    start(
+      settings(provider)
+      |> config.with_request_timeout(duration.milliseconds(500)),
+    )
+  let session = logged_in(provider, client)
+  let assert Ok(cache) = process.named(client.names.provider)
+  support.rotate_key(provider)
+  support.script(
+    provider,
+    support.Refresh(refresh_token_of(provider)),
+    support.During(
+      fn() {
+        suspend(cache)
+        process.spawn_unlinked(fn() {
+          process.sleep(800)
+          resume(cache)
+        })
+        Nil
+      },
+      support.Delay(0),
+    ),
+  )
+  let assert Ok(_) = hellhound.refresh(client, session)
+  hellhound.stop(client)
+  support.provider_stop(provider)
+}
+
+@external(erlang, "sys", "suspend")
+fn suspend(pid: process.Pid) -> atom.Atom
+
+@external(erlang, "sys", "resume")
+fn resume(pid: process.Pid) -> atom.Atom
 
 /// End every process of the client at once.
 fn kill(client: hellhound.Client) -> Nil {

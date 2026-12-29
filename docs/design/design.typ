@@ -120,8 +120,8 @@
   #subsection(title: "Trust and configuration refinements")[
     #points([Issuer is an absolute HTTPS URI with no userinfo, query or fragment. Discovered issuer must equal it exactly. Redirects are absolute, fragment-free HTTPS except explicit loopback policy.], [A per-login redirect is chosen by exact string equality from the default and immutable allowlist. Near matches by port, case, slash or encoding fail before storage. Each address must be registered with the provider.], [Client authentication is PublicClient, secret basic, secret post, secret JWT or private-key JWT. The selected method never falls back silently; service clients require credentials.], [SigningAlgorithm admits RS256, PS256, ES256 or EdDSA, excluding none and HMAC. Keys must fit their algorithm, intended signing use and strength; RSA requires at least 2048 bits and unsupported curves are excluded.], [Secrets and signing/sealing keys are opaque redacted values. Durable stores require an admitted 32-byte sealing key; previous keys only open old records.], [Scope strings follow RFC 6749 bytes and preserve case. OIDC login adds openid; authorization options bound each value to 2 KiB and cannot override reserved parameters.], [Configuration includes response mode, issuer-parameter policy, prompt, max age, login hint, ACR, UI locales, destinations, trust, scopes, durations and store selection. Caller-owned option records extend `default_login` or `default_logout` by record update.])
     #md-table(3, ([*Duration or capacity*], [*Admitted range*], [*Default*],
-      [provider request], [1 ms–5 min], [10 s], [startup], [1 ms–10 min], [15 s],
-      [store and complete login], [1 ms–10 min each], [5 s / 30 s],
+      [provider request], [1 ms–30 s], [10 s], [startup], [1 ms–10 min], [15 s],
+      [store call], [1 ms–5 s], [5 s], [complete login], [1 ms–10 min], [30 s],
       [pending login lifetime], [1 s–1 day], [10 min],
       [session lifetime], [positive idle ≤ absolute ≤ 1 year], [1 h idle / 12 h absolute],
       [clock tolerance], [0–300 s], [5 s], [refresh margin / wait], [0–1 h / 0–1 min], [30 s / 5 s],
@@ -336,7 +336,7 @@
       [refresh margin before expiry], [30 s], [`config.with_refresh_margin`],
       [wait for another request's refresh], [5 s], [`config.with_refresh_wait`],
       [refresh hold], [97 s with the default timeouts, at most 117 s], [shorter request or store timeouts],
-      [longest steps inside a refresh or a code exchange], [token request 30 s, key fetch 10 s, store call 5 s, revocation 10 s], [shorter request or store timeouts],
+      [longest steps inside a refresh or a code exchange], [token request 30 s, key fetch 10 s, store call 5 s, revocation 10 s; a longer request timeout than 30 s or store timeout than 5 s is refused with InvalidLimit #adr(37)], [shorter request or store timeouts],
       [resend after a possible send], [never, for authorization codes and refresh tokens], [none],
       [claims age bound of a checked read], [no default; at least 60 s and greater than the client's clock tolerance], [`hellhound.claims_age`, passed to `current_identity`],
       [renewal circuit after a claims renewal met a provider fault], [60 s per node and cache incarnation], [none],
@@ -362,13 +362,13 @@
   ]
   #subsection(title: "Bounds and cleanup guarantees")[
     #md-table(3, ([*Boundary*], [*Bound*], [*Expiry or cleanup meaning*],
-      [provider request], [10 s default; HTTP Gun connect/checkout 5 s, idle read 30 s, idle connection 60 s], [typed failure retains send evidence; inner bounds can expire earlier],
+      [provider request], [10 s default, at most 30 s; HTTP Gun connect/checkout 5 s, idle read 30 s, idle connection 60 s], [typed failure retains send evidence; inner bounds can expire earlier],
       [provider-cache call], [request timeout +1 s], [typed not-ready/failure; no fabricated key rejection],
       [complete login], [30 s admission deadline default], [LoginTimedOut before the exchange, LoginNotSaved after it; the revocation follows the answer; cleanup/telemetry caveat below],
-      [store call], [5 s worker deadline default], [kill worker, wait DOWN up to 1 s, drain late reply; accepted external effect can remain unknown],
+      [store call], [5 s worker deadline, default and maximum], [kill worker, wait DOWN up to 1 s, drain late reply; accepted external effect can remain unknown],
       [refresh wait], [5 s default], [RefreshInProgress; no dispatch permission],
       [refresh hold], [sum of the longest steps, 30 s of retries and 6 s for clocks: 97 s default, at most 117 s, with clocks that agree], [RefreshQuarantined(RefresherLost); not resend permission],
-      [token request inside a refresh or a code exchange], [request timeout, at most 30 s], [refresh: quarantine, because the refresh token may be used; login: ExchangeOutcomeUnknown],
+      [token request inside a refresh or a code exchange], [request timeout], [refresh: quarantine, because the refresh token may be used; login: ExchangeOutcomeUnknown],
       [renewal circuit], [60 s from the renewal that met the fault], [RenewalPaused for the bounded claims read only, then one probe; no dispatch permission is created or withdrawn],
       [stop], [a refresh or a login under way finishes: 56 s default, at most 76 s; otherwise at once], [Nil on exit or expiry; worker notification can follow supervisor exit],
       [storage sweeping], [60 s cadence], [logical expiry already denies use],

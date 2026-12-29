@@ -42,7 +42,9 @@ The action `Recover` no longer exists, because a login [saves its own tokens](#h
 
 - **After a crash during a refresh**, the session answers `RefreshInProgress`, or an access token that is still valid, for about two minutes: 97 s with the default timeouts, at most 117 s, if the clocks of your nodes agree. Then the user signs in again. The same happens after an exception in the refresh once the provider has answered. In 0.6 that came after about 26 s, also when the refresh was only slow.
 - **When the store is silent for about a minute after the provider answered**, Hellhound asks the provider to revoke the new refresh token, and the user signs in again. At some providers a revocation also signs the user out on other devices. If one of the saves may have worked, the token is left instead, because the session may be using it. `[hellhound, unsaved_tokens]` reports this as `refresh_token_left_perhaps_in_use`. If no save had worked, the user signs in again, and the token stays valid at the provider until it expires.
-- **With a provider that needs more than 30 s** for a token request, every refresh makes the user sign in again. Inside a refresh, longer values of `config.with_request_timeout` and `config.with_store_timeout` are shortened to 30 s and 5 s. No configuration is refused, and all other requests keep your values.
+- **With a provider that needs more than 30 s** for a token request, every refresh makes the user sign in again.
+
+**Lower long timeouts.** `config.with_request_timeout` accepts at most 30 s, and `config.with_store_timeout` at most 5 s. `hellhound.new` answers `InvalidLimit(RequestTimeout)` or `InvalidLimit(StoreTimeout)` for more, so a longer value stops your application at its start. The limits hold for every request and store call of the client, not only for a refresh or a login. If your application reads these timeouts from its environment, give its own check the same limits.
 
 **Give a shutdown enough time.** `stop` now lets a refresh under way finish. That takes up to 56 s with the default timeouts, and at most 76 s; without a refresh it ends as before. Many platforms kill a program 30 s after they ask it to stop. Then the new tokens of a refresh can still be lost, and that user signs in again after the two minutes. To avoid it, allow 60 s with the default timeouts, or 80 s with any others.
 
@@ -83,7 +85,7 @@ If you handle `LoginError` through `login_error_action`, you need no new branch.
 
 - **When the store is down**, a login waits until it answers, for about the login timeout (`config.with_login_timeout`, 30 s by default). A save that has started may end after it, and your telemetry handlers run before the login returns, so do not use this timeout as an exact deadline of the request. Before, it failed after the store timeout (5 s by default), unless the application called `recover_custody`. Set a shorter login timeout if your users should hear sooner.
 - **When the store stays down**, Hellhound asks the provider to revoke the refresh token of that login. At some providers a revocation also signs the user out on other devices. `[hellhound, unsaved_tokens]` reports what became of the token.
-- **With a provider that needs more than 30 s** for a token request, a login fails, also if `config.with_request_timeout` and `config.with_login_timeout` allow more.
+- **With a provider that needs more than 30 s** for a token request, a login fails, also if `config.with_login_timeout` allows more.
 
 **Upgrade.** Stored sessions are unchanged, and nodes on 0.6 and 0.7 can share a store. `stop` waits for a login under way within the time given above for a refresh.
 
