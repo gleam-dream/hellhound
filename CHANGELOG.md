@@ -39,6 +39,10 @@ minor version may break compatibility.
 - A request that is killed during a refresh no longer loses the new tokens.
 - `logout` with `SkipRevocation` also covers a refresh that is under way: its new
   refresh token is not revoked.
+- PostgreSQL adapter: a write that PostgreSQL rolled back, for example after a
+  lock timeout, returns `StoreUnavailable`, because nothing was written. It
+  returned `StoreOutcomeUnknown`. `initialize` answers `DatabaseUnavailable` for
+  the same reason. A commit that was not confirmed is still unknown.
 
 ## 0.6.0
 
