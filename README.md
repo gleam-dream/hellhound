@@ -463,9 +463,9 @@ configuration alone supplies no introspection credentials.
   under way finish: up to 56 s with the default timeouts, and at most 76 s. If your platform
   kills the program sooner, for example after 30 s, its tokens can be lost,
   and the user signs in again.
-- Inside a refresh or a login the provider has at most 30 s to answer a token request, also
-  if `config.with_request_timeout` allows more. With a slower provider, the user
-  signs in again.
+- The provider has at most 30 s to answer a request, and the store 5 s to answer
+  a call. `hellhound.new` refuses a longer `config.with_request_timeout` or
+  `config.with_store_timeout`. With a slower provider, the user signs in again.
 - Provider traffic uses verified HTTPS and public destinations by default.
   Login checks issuer, audience, nonce and callback matching. Register every
   allowed callback address with the provider.

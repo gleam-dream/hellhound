@@ -1441,7 +1441,7 @@ fn exchange(
   let started = secure.monotonic_ms()
   let job =
     login_exchange.Job(
-      custody: owned_custody(client),
+      custody: client.custody,
       steps: owner_steps(client.settings),
       deadline:,
       call: fn() {
@@ -2563,18 +2563,14 @@ fn renew(client: Client, alive: custody.Alive) -> Renewal {
   renewal
 }
 
-// What a process that owns tokens may spend on each step, however long the
-// configured timeouts are. While a refresh runs, nobody else can refresh the
-// session, and after a crash everybody waits for its end; `stop` waits for all
-// of them. The token request gets the most, because an answer that comes too
-// late signs the user out.
-const longest_token_request_ms = 30_000
-
+// What a process that owns tokens may spend on these steps, also with a longer
+// request timeout. While a refresh runs, nobody else can refresh the session,
+// and after a crash everybody waits for its end; `stop` waits for all of them.
+// The token request gets the whole request timeout, because an answer that
+// comes too late signs the user out.
 const longest_key_fetch_ms = 10_000
 
 const longest_revocation_ms = 10_000
-
-const longest_store_call_ms = 5000
 
 const retry_ms = 30_000
 
@@ -2584,8 +2580,8 @@ fn owner_steps(settings: Settings) -> token_owner.Steps {
   let request = settings.request_timeout_ms
   let key_fetch = int.min(request, longest_key_fetch_ms) + 1000
   token_owner.Steps(
-    store_ms: 2 * int.min(settings.store_timeout_ms, longest_store_call_ms),
-    call_ms: int.min(request, longest_token_request_ms) + key_fetch,
+    store_ms: 2 * settings.store_timeout_ms,
+    call_ms: request + key_fetch,
     revoke_ms: int.min(request, longest_revocation_ms),
     retry_ms:,
   )
@@ -2692,7 +2688,7 @@ fn refresh_job(
   let steps = owner_steps(client.settings)
   let started = secure.monotonic_ms()
   refresher.Job(
-    custody: owned_custody(client),
+    custody: client.custody,
     ticket:,
     provider: client.provider,
     steps:,
@@ -2703,18 +2699,11 @@ fn refresh_job(
   )
 }
 
-fn owned_custody(client: Client) -> custody.Custody {
-  custody.Custody(
-    ..client.custody,
-    port: port.within(client.custody.port, longest_store_call_ms),
-  )
-}
-
 /// The backend for a token request, which has `left_ms` in all.
 fn owned_backend(client: Client, left_ms: Int) -> native.Client {
   native.within_steps(
     client.backend,
-    request_ms: int.min(left_ms, longest_token_request_ms),
+    request_ms: left_ms,
     key_fetch_ms: int.min(left_ms, longest_key_fetch_ms + 1000),
   )
 }
@@ -2848,7 +2837,7 @@ fn call_provider(
     let reason = quarantine_reason(ResponseRejected(problem))
     refresher.Refused(brought:, reason:)
   }
-  let backend = owned_backend(client, longest_token_request_ms)
+  let backend = owned_backend(client, client.settings.request_timeout_ms)
   case native.refresh(backend, refresh_token: dispatch.refresh_token) {
     protocol.Issued(brought:, answer: Ok(response)) ->
       case accept_refresh(client, dispatch, response) {

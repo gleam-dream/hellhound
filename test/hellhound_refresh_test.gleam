@@ -186,14 +186,13 @@ pub fn another_node_hears_of_a_dead_node_test() {
   node_death(fn(settings) { settings }, held: 90, ended: 98)
 }
 
-/// The largest timeouts do not make a crash block the session for longer than
-/// about two minutes.
-pub fn long_timeouts_do_not_lengthen_the_hold_test() {
+/// With the longest timeouts a crash blocks the session for about two minutes.
+pub fn the_longest_timeouts_bound_the_hold_test() {
   node_death(
     fn(settings) {
       settings
-      |> config.with_request_timeout(duration.minutes(5))
-      |> config.with_store_timeout(duration.minutes(10))
+      |> config.with_request_timeout(duration.seconds(30))
+      |> config.with_store_timeout(duration.seconds(5))
     },
     held: 110,
     ended: 118,

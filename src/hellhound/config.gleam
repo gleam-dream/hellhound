@@ -395,10 +395,11 @@ pub fn with_allowed_hosts(config: Config, hosts: List(String)) -> Config {
   Settings(..config, allowed_hosts: Some(list.map(hosts, string.lowercase)))
 }
 
-/// Deadline for one provider request, including connection setup. Between
-/// 1 ms and 5 minutes; default 10 s. Inside a refresh or a login a token
-/// request has at most 30 s, and a key fetch or a revocation 10 s. If the
-/// provider takes longer, the user must sign in again.
+/// Deadline for one provider request, including connection setup. Between 1 ms
+/// and 30 s; default 10 s. A longer one is refused: a refresh holds its session
+/// for this long, and `stop` waits for it. Inside a refresh or a login, a key
+/// fetch or a revocation has at most 10 s. If the provider takes longer, the
+/// user must sign in again.
 pub fn with_request_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, request_timeout_ms: duration.to_milliseconds(timeout))
 }
@@ -416,8 +417,8 @@ pub fn with_startup_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, startup_timeout_ms: duration.to_milliseconds(timeout))
 }
 
-/// Bound on one store call. Between 1 ms and 10 minutes; default 5 s, which is
-/// also the most that a store call inside a refresh or a login gets.
+/// Bound on one store call. Between 1 ms and 5 s; default 5 s. A longer one is
+/// refused: a refresh holds its session for this long, and `stop` waits for it.
 pub fn with_store_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, store_timeout_ms: duration.to_milliseconds(timeout))
 }
@@ -614,10 +615,10 @@ pub fn validate(config: Config) -> Result(Nil, List(ConfigError)) {
       SigningKeyUnusable,
     ),
     check(config.trust != settings.UnreadableAnchors, InvalidTrustAnchors),
-    limit(config.request_timeout_ms, 1, 300_000, RequestTimeout),
+    limit(config.request_timeout_ms, 1, 30_000, RequestTimeout),
     limit(config.max_response_bytes, 1024, 67_108_864, MaxResponseBytes),
     limit(config.startup_timeout_ms, 1, 600_000, StartupTimeout),
-    limit(config.store_timeout_ms, 1, 600_000, StoreTimeout),
+    limit(config.store_timeout_ms, 1, 5000, StoreTimeout),
     limit(config.login_timeout_ms, 1, 600_000, LoginTimeout),
     limit(config.login_lifetime_seconds, 1, 86_400, LoginLifetime),
     limit(config.clock_tolerance_seconds, 0, 300, ClockTolerance),
@@ -768,11 +769,11 @@ pub fn describe_config_error(error: ConfigError) -> String {
 
 fn describe_limit(which: Limit) -> String {
   case which {
-    RequestTimeout -> "with_request_timeout must be between 1 ms and 5 minutes"
+    RequestTimeout -> "with_request_timeout must be between 1 ms and 30 s"
     MaxResponseBytes ->
       "with_max_response_bytes must be between 1 KiB and 64 MiB"
     StartupTimeout -> "with_startup_timeout must be between 1 ms and 10 minutes"
-    StoreTimeout -> "with_store_timeout must be between 1 ms and 10 minutes"
+    StoreTimeout -> "with_store_timeout must be between 1 ms and 5 s"
     LoginTimeout -> "with_login_timeout must be between 1 ms and 10 minutes"
     LoginLifetime -> "with_login_lifetime must be between 1 s and 1 day"
     SessionLifetime ->
