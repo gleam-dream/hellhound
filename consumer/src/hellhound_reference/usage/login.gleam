@@ -45,7 +45,7 @@ pub fn callback(
   case hellhound.complete_login(client, req) {
     // Keep the reference in the application's session.
     Ok(session) -> signed_in(hellhound.session_reference(session))
-    // Reauthenticate, RejectRequest, Recover, ...
+    // Reauthenticate, RejectRequest, ...
     Error(error) -> failed(hellhound.login_error_action(error))
   }
   // Whatever the outcome, the browser drops this login's cookie.

@@ -97,7 +97,7 @@ pub fn replay_after_removal_reports_the_session_ended_test() {
     )
     == custody.RemovalMissing
   // The tombstone outlives the session: a replay cannot resurrect it.
-  assert custody.install(rig.custody, install) == custody.InstallEnded
+  assert custody.install(rig.custody, install) == custody.InstallUnconfirmed
 }
 
 /// A read restarts the idle period with a write. When that write conflicts,
@@ -134,15 +134,6 @@ pub fn a_conflicting_touch_reads_again_test() {
       Nil
     })
   assert removed == Error(custody.Gone(custody.Missing))
-}
-
-pub fn an_old_command_is_refused_not_reinstalled_test() {
-  let rig = rig(100_000, 100_000)
-  let install = command(rig, "old")
-  support.clock_set(rig.clock, 10_000 + 601)
-  assert custody.install(rig.custody, install) == custody.InstallExpired
-  assert custody.get(rig.custody, "ref-old")
-    == Error(custody.Gone(custody.Missing))
 }
 
 /// Reserve revision `revision` of `ref-a` for 10 s of work.

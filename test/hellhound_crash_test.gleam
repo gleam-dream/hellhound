@@ -1,5 +1,5 @@
 //// A crash report shows the state and the messages of its process. No process
-//// of a client shows a secret there, also while a refresh is under way.
+//// of a client shows a secret there, also while a refresh or a login is under way.
 
 import gleam/dict
 import gleam/erlang/atom
@@ -8,7 +8,7 @@ import gleam/list
 import gleam/option.{Some}
 import hellhound
 import hellhound/config
-import hellhound_login_test.{logged_in, settings, start}
+import hellhound_login_test.{authorize, logged_in, param, settings, start}
 import hellhound_store_support as faults
 import hellhound_stored_tokens
 import hellhound_test_support as support
@@ -39,7 +39,7 @@ fn capture(run: fn() -> a) -> a
 @external(erlang, "hellhound_capture_ffi", "contains")
 fn captured(needle: String) -> Bool
 
-pub fn a_crash_during_a_refresh_shows_no_secret_test() {
+pub fn a_crash_shows_no_secret_test() {
   use <- with_reports
   use <- capture
   let provider = support.provider_start(support.Standard)
@@ -86,6 +86,41 @@ pub fn a_crash_during_a_refresh_shows_no_secret_test() {
   assert shown == []
   assert crashed >= 4
   assert list.filter(secrets, captured) == []
+
+  // The same during the code exchange of a login.
+  let assert Ok(redirect) =
+    hellhound.begin_login(client, hellhound.default_login())
+  let url = hellhound.login_url(redirect)
+  let callback = authorize(provider, redirect, "SENTINEL-CODE")
+  let assert [login_cookie] =
+    list.filter_map(callback.headers, fn(header) {
+      case header {
+        #("cookie", value) -> Ok(value)
+        _ -> Error(Nil)
+      }
+    })
+  let login_secrets = [
+    "SENTINEL-CODE",
+    param(url, "nonce"),
+    login_cookie,
+    ..secrets
+  ]
+  support.script(
+    provider,
+    support.Code("SENTINEL-CODE"),
+    support.During(
+      fn() {
+        let shown = holding(before, login_secrets)
+        process.send(seen, #(shown, crash(before)))
+      },
+      support.Status(503, "x"),
+    ),
+  )
+  process.spawn_unlinked(fn() { hellhound.complete_login(client, callback) })
+  let assert Ok(#(shown, crashed)) = process.receive(seen, 10_000)
+  assert shown == []
+  assert crashed >= 4
+  assert list.filter(login_secrets, captured) == []
 
   // A process that does hold a secret is found both ways.
   let before = running()

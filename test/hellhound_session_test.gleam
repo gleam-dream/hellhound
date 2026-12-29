@@ -804,7 +804,7 @@ pub fn a_refresh_whose_process_died_is_not_called_unsent_test() {
   let client = start(settings(provider))
   let session = logged_in(provider, client)
   let kill = fn() {
-    let assert Ok(supervisor) = process.named(client.names.refresher)
+    let assert Ok(supervisor) = process.named(client.names.token_owners)
     list.each(supervised_children(supervisor), fn(child) {
       process.kill(child.1)
     })

@@ -66,6 +66,7 @@ import hellhound/config.{type Config, type ConfigError}
 import hellhound/internal/callback
 import hellhound/internal/custody
 import hellhound/internal/login
+import hellhound/internal/login_exchange
 import hellhound/internal/memory_store
 import hellhound/internal/native/client as native
 import hellhound/internal/native/provider
@@ -79,6 +80,7 @@ import hellhound/internal/sealed
 import hellhound/internal/secure
 import hellhound/internal/settings.{type Settings}
 import hellhound/internal/sweeper
+import hellhound/internal/token_owner
 import hellhound/internal/transport
 import hellhound/telemetry
 import sinal
@@ -145,7 +147,7 @@ pub fn new(config: Config) -> Result(Client, StartError) {
       supervisor: process.new_name("hellhound"),
       provider: process.new_name("hellhound_provider"),
       sweeper: process.new_name("hellhound_sweeper"),
-      refresher: process.new_name("hellhound_refresher"),
+      token_owners: process.new_name("hellhound_token_owners"),
       memory_custody: case config.custody_store {
         Some(_) -> None
         None -> Some(process.new_name("hellhound_custody"))
@@ -261,10 +263,10 @@ pub fn supervised(client: Client) -> supervision.ChildSpecification(Client) {
 }
 
 /// Request shutdown of the client's processes and wait for supervisor exit.
-/// A refresh under way finishes its provider call and saves its tokens, or
-/// revokes them. So the wait can be 56 s with the default timeouts, and at
-/// most 76 s; without a refresh it is short. If the platform kills the program
-/// sooner, the tokens of that refresh can be lost, and its user signs in again.
+/// A refresh or a login under way finishes its provider call and saves its
+/// tokens, or revokes them. So the wait can be 56 s with the default timeouts,
+/// and at most 76 s; without either it is short. If the platform kills the
+/// program sooner, those tokens can be lost, and the user signs in again.
 /// Any process that holds the client may call it, not
 /// only the one that called `start`; the starting process keeps running.
 /// Returning does not prove shutdown if that wait expires.
@@ -280,7 +282,7 @@ pub fn stop(client: Client) -> Nil {
       shut_down(
         pid,
         secure.monotonic_ms()
-          + refresher.finish_ms(refresh_steps(client.settings))
+          + token_owner.finish_ms(owner_steps(client.settings))
           + 5000,
       )
   }
@@ -396,9 +398,9 @@ fn start_tree(
       }),
     )
     // Last, so it stops first, while the pool still runs.
-    |> supervisor.add(refresher.supervised(
-      names.refresher,
-      refresh_steps(settings),
+    |> supervisor.add(token_owner.supervised(
+      names.token_owners,
+      owner_steps(settings),
     ))
   case supervisor.start(builder) {
     Error(_) -> Error(ProcessStartFailed)
@@ -642,9 +644,6 @@ pub type Action {
   Reauthenticate
   /// Nothing was decided; the same operation may be tried again later.
   RetryLater
-  /// Pass the carried recovery value to `recover_custody`, which does not
-  /// contact the provider again.
-  Recover
   /// A configuration or provider-compatibility problem an operator must fix.
   FixConfiguration
   /// The incoming request is invalid (answer 400); do not retry it.
@@ -1106,7 +1105,7 @@ fn check_authorization_url(
 // ===========================================================================
 // Login completion
 
-/// Why a login did not start, complete or recover. May gain variants;
+/// Why a login did not start or complete. May gain variants;
 /// branch on `login_error_action`.
 pub type LoginError {
   /// A login option is invalid.
@@ -1141,18 +1140,10 @@ pub type LoginError {
   /// The login timeout ran out before the code was exchanged; nothing was
   /// sent. Start a new login.
   LoginTimedOut
-  /// Identity was verified and custody installation was submitted, but its
-  /// outcome is unknown. Call `recover_custody`; the authorization code is
-  /// never exchanged again.
-  CustodyUnconfirmed(CustodyRecovery)
-  /// The recovery belongs to a different client configuration.
-  RecoveryForeign
-  /// The session this recovery installed has since ended; the recovery
-  /// cannot bring it back.
-  RecoveryEnded
-  /// The recovery is older than the login lifetime; it is neither confirmed
-  /// nor installed again. Start a new login.
-  RecoveryExpired
+  /// The identity was verified, and the store did not confirm the session
+  /// before the login timeout. Hellhound repeated the save, and now asks the
+  /// provider to revoke the refresh token. Start a new login.
+  LoginNotSaved
 }
 
 pub type CallbackProblem {
@@ -1242,8 +1233,13 @@ pub type IdentityProblem {
 /// Order: parse strictly; open the login cookie named by the callback's
 /// state; check its issuer, client id and expiry and the callback's `iss`;
 /// exchange the code with the sealed PKCE verifier; verify the identity;
-/// install custody. The whole operation is bounded by the login timeout
+/// save the session. The whole operation is bounded by the login timeout
 /// (default 30 s).
+///
+/// The exchange and the save run in a process of the client, not in the
+/// caller's. It repeats a save that the store did not confirm. When the login
+/// timeout is over first, or the caller has ended, it asks the provider to
+/// revoke the refresh token, which can take longer than this call.
 ///
 /// The server keeps no record of the login, so it cannot refuse a second
 /// callback that carries the same cookie and code. The provider refuses the
@@ -1268,16 +1264,15 @@ fn complete(
   started: Int,
 ) -> Result(Session, LoginError) {
   let deadline = started + client.settings.login_timeout_ms
-  let remaining = fn() { deadline - secure.monotonic_ms() }
   use parsed <- result.try(parse_callback(client, request))
   use material <- result.try(open_login(client, parsed, request))
   use _ <- result.try(check_issuer_parameter(client, parsed))
   case parsed {
     callback.ErrorResponse(error:, ..) -> Error(ProviderDenied(denial(error)))
     callback.CodeResponse(code:, ..) ->
-      case remaining() > 0 {
+      case secure.monotonic_ms() < deadline {
         False -> Error(LoginTimedOut)
-        True -> exchange(client, material, code, remaining)
+        True -> exchange(client, material, code, deadline)
       }
   }
 }
@@ -1432,26 +1427,67 @@ fn denial(code: String) -> Denial {
   }
 }
 
+/// Exchange the code and save the session in a process of the client.
 fn exchange(
   client: Client,
   material: login.Material,
   code: String,
-  remaining: fn() -> Int,
+  deadline: Int,
 ) -> Result(Session, LoginError) {
-  let exchanged =
+  let not_sent = ProviderUnavailableBeforeExchange(ProviderNotReady)
+  let job =
+    login_exchange.Job(
+      custody: owned_custody(client),
+      steps: owner_steps(client.settings),
+      deadline:,
+      call: fn() {
+        case call_exchange(client, material, code, deadline) {
+          Error(error) -> login_exchange.Refused(error)
+          Ok(#(identity, install)) -> {
+            let login = #(identity, redacted.new(install.reference))
+            login_exchange.Accepted(login:, install:)
+          }
+        }
+      },
+      not_sent:,
+      revoke: revoke_owned(client, _),
+      ended: report_end(client, secure.monotonic_ms(), _),
+    )
+  case login_exchange.run(client.names.token_owners, job) {
+    Ok(login_exchange.Saved(login: #(identity, reference), revision:)) ->
+      Ok(Session(identity:, reference:, revision:, provider: client.provider))
+    Ok(login_exchange.NotSaved) -> Error(LoginNotSaved)
+    Ok(login_exchange.NotAccepted(error)) -> Error(error)
+    Error(token_owner.NotRunning) -> Error(not_sent)
+    Error(token_owner.Died) -> Error(ExchangeOutcomeUnknown)
+  }
+}
+
+fn call_exchange(
+  client: Client,
+  material: login.Material,
+  code: String,
+  deadline: Int,
+) -> Result(#(VerifiedIdentity, custody.Install), LoginError) {
+  let left = deadline - secure.monotonic_ms()
+  use response <- result.try(
     native.exchange_code(
-      native.within(client.backend, remaining()),
+      owned_backend(client, left),
       code:,
       redirect_uri: material.redirect_uri,
       nonce: material.nonce,
       verifier: material.verifier,
     )
-  use response <- result.try(exchanged |> result.map_error(exchange_failure))
-  use #(identity, sealed_identity) <- result.try(
+    |> result.map_error(exchange_failure),
+  )
+  use #(identity, sealed_identity) <- result.map(
     accept_identity(client, material, response)
     |> result.map_error(IdentityRejected),
   )
-  install(client, identity, sealed_identity, material, response, remaining)
+  #(
+    identity,
+    installation(client, identity, sealed_identity, material, response),
+  )
 }
 
 fn exchange_failure(failure: protocol.Failure) -> LoginError {
@@ -1735,100 +1771,32 @@ pub fn session_reference(session: Session) -> String {
   redacted.reveal(session.reference)
 }
 
-/// Recovery for an installation whose outcome is unknown. It retains the
-/// exact installation command, including token material; recovering never
-/// exchanges the authorization code again.
-pub opaque type CustodyRecovery {
-  CustodyRecovery(provider: String, command: Redacted(custody.Install))
-}
-
-fn install(
+fn installation(
   client: Client,
   identity: VerifiedIdentity,
   sealed_identity: custody.Identity,
   material: login.Material,
   response: protocol.TokenResponse,
-  remaining: fn() -> Int,
-) -> Result(Session, LoginError) {
-  let now = client.settings.clock()
-  let command =
-    custody.Install(
-      reference: custody.new_reference(client.custody),
-      command_id: secure.random_token(24),
-      issued_at: now,
-      provider: client.provider,
-      identity: sealed_identity,
-      evidence: custody.Evidence(
-        nonce: material.nonce,
-        auth_time: protocol.time_claim(
-          redacted.reveal(identity.claims),
-          "auth_time",
-        ),
+) -> custody.Install {
+  custody.Install(
+    reference: custody.new_reference(client.custody),
+    command_id: secure.random_token(24),
+    issued_at: client.settings.clock(),
+    provider: client.provider,
+    identity: sealed_identity,
+    evidence: custody.Evidence(
+      nonce: material.nonce,
+      auth_time: protocol.time_claim(
+        redacted.reveal(identity.claims),
+        "auth_time",
       ),
-      tokens: response.tokens,
-      // RFC 6749 §5.1: `scope` is optional in the response "if identical to
-      // the scope requested by the client", so an absent scope means the
-      // requested one, not no scope.
-      requested_scopes: material.scopes,
-    )
-  let recovery =
-    CustodyRecovery(provider: client.provider, command: redacted.new(command))
-  case remaining() > 0 {
-    False -> Error(CustodyUnconfirmed(recovery))
-    True ->
-      submit_install(
-        client,
-        custody.Custody(
-          ..client.custody,
-          port: port.within(client.custody.port, remaining()),
-        ),
-        recovery,
-        identity,
-      )
-  }
-}
-
-fn submit_install(
-  client: Client,
-  owner: custody.Custody,
-  recovery: CustodyRecovery,
-  identity: VerifiedIdentity,
-) -> Result(Session, LoginError) {
-  let command = redacted.reveal(recovery.command)
-  case custody.install(owner, command) {
-    custody.Installed(revision:) ->
-      Ok(Session(
-        identity:,
-        reference: redacted.new(command.reference),
-        revision:,
-        provider: client.provider,
-      ))
-    custody.InstallEnded -> Error(RecoveryEnded)
-    custody.InstallExpired -> Error(RecoveryExpired)
-    custody.InstallUnknown -> Error(CustodyUnconfirmed(recovery))
-  }
-}
-
-/// Resubmit an installation whose outcome was unknown. Custody returns the
-/// original session if it already accepted the command.
-pub fn recover_custody(
-  client: Client,
-  recovery: CustodyRecovery,
-) -> Result(Session, LoginError) {
-  let started = secure.monotonic_ms()
-  let result = case recovery.provider == client.provider {
-    False -> Error(RecoveryForeign)
-    True -> {
-      let command = redacted.reveal(recovery.command)
-      case identity_from(command.identity) {
-        Ok(identity) ->
-          submit_install(client, client.custody, recovery, identity)
-        Error(_) -> Error(RecoveryEnded)
-      }
-    }
-  }
-  emit_login(client, result, started)
-  result
+    ),
+    tokens: response.tokens,
+    // RFC 6749 §5.1: `scope` is optional in the response "if identical to
+    // the scope requested by the client", so an absent scope means the
+    // requested one, not no scope.
+    requested_scopes: material.scopes,
+  )
 }
 
 /// What to do about a login error.
@@ -1845,10 +1813,7 @@ pub fn login_error_action(error: LoginError) -> Action {
       FixConfiguration
     ExchangeRejected(_) | ExchangeOutcomeUnknown | LoginTimedOut ->
       Reauthenticate
-    IdentityRejected(_) -> Reauthenticate
-    CustodyUnconfirmed(_) -> Recover
-    RecoveryForeign -> FixConfiguration
-    RecoveryEnded | RecoveryExpired -> Reauthenticate
+    IdentityRejected(_) | LoginNotSaved -> Reauthenticate
   }
 }
 
@@ -1889,11 +1854,7 @@ pub fn describe_login_error(error: LoginError) -> String {
       "the identity was not accepted: " <> identity_problem_name(problem)
     LoginTimedOut ->
       "the login timeout ran out before the code exchange (with_login_timeout)"
-    CustodyUnconfirmed(_) ->
-      "session installation was not confirmed; call recover_custody"
-    RecoveryForeign -> "the recovery belongs to another client"
-    RecoveryEnded -> "the recovered session has ended"
-    RecoveryExpired -> "the recovery is too old"
+    LoginNotSaved -> "the store did not confirm the session"
   }
 }
 
@@ -1981,9 +1942,7 @@ fn emit_login(
         | ExchangeRejected(_)
         | ExchangeOutcomeUnknown -> telemetry.LoginExchangeFailed
         IdentityRejected(_) -> telemetry.LoginIdentityRejected
-        CustodyUnconfirmed(_) -> telemetry.LoginCustodyUnconfirmed
-        RecoveryEnded | RecoveryExpired | RecoveryForeign ->
-          telemetry.LoginCallbackRefused
+        LoginNotSaved -> telemetry.LoginNotSaved
         _ -> telemetry.LoginUnavailable
       }
   }
@@ -2445,7 +2404,7 @@ fn renew_claims(
   // for its own process, which ends with its hold.
   let lease_ms =
     client.settings.refresh_wait_ms
-    + refresher.longest_wait_ms(refresh_steps(client.settings))
+    + refresher.longest_wait_ms(owner_steps(client.settings))
   case provider.admit_renewal(cache, lease_ms) {
     provider.Paused -> #(
       Error(RefreshNotSent(RenewalPaused)),
@@ -2598,10 +2557,11 @@ fn renew(client: Client, alive: custody.Alive) -> Renewal {
   renewal
 }
 
-// What one refresh may spend, however long the configured timeouts are. While
-// it runs, nobody else can refresh the session, and after a crash everybody
-// waits for its end. The token request gets the most, because an answer that
-// comes too late signs the user out.
+// What a process that owns tokens may spend on each step, however long the
+// configured timeouts are. While a refresh runs, nobody else can refresh the
+// session, and after a crash everybody waits for its end; `stop` waits for all
+// of them. The token request gets the most, because an answer that comes too
+// late signs the user out.
 const longest_token_request_ms = 30_000
 
 const longest_key_fetch_ms = 10_000
@@ -2613,11 +2573,11 @@ const longest_store_call_ms = 5000
 const retry_ms = 30_000
 
 /// The metadata comes from memory. Only an unknown signing key makes the
-/// refresh wait for the provider's keys.
-fn refresh_steps(settings: Settings) -> refresher.Steps {
+/// process wait for the provider's keys.
+fn owner_steps(settings: Settings) -> token_owner.Steps {
   let request = settings.request_timeout_ms
   let key_fetch = int.min(request, longest_key_fetch_ms) + 1000
-  refresher.Steps(
+  token_owner.Steps(
     store_ms: 2 * int.min(settings.store_timeout_ms, longest_store_call_ms),
     call_ms: int.min(request, longest_token_request_ms) + key_fetch,
     revoke_ms: int.min(request, longest_revocation_ms),
@@ -2637,13 +2597,15 @@ fn attempt_refresh(
   case custody.free(client.custody, alive) {
     // A process is started only when the store has shown the token free.
     Ok(Nil) ->
-      case refresher.run(client.names.refresher, refresh_job(client, ticket)) {
-        Error(refresher.NotRunning) ->
+      case
+        refresher.run(client.names.token_owners, refresh_job(client, ticket))
+      {
+        Error(token_owner.NotRunning) ->
           undispatched(
             Error(RefreshNotSent(ProviderNotReady)),
             Some(telemetry.RefreshNotSent),
           )
-        Error(refresher.Died) ->
+        Error(token_owner.Died) ->
           undispatched(
             Error(RefreshInProgress),
             Some(telemetry.RefreshUnavailable),
@@ -2721,58 +2683,76 @@ fn refresh_job(
   client: Client,
   ticket: custody.Ticket,
 ) -> refresher.Job(SessionError) {
-  let steps = refresh_steps(client.settings)
+  let steps = owner_steps(client.settings)
   let started = secure.monotonic_ms()
   refresher.Job(
-    custody: custody.Custody(
-      ..client.custody,
-      port: port.within(client.custody.port, longest_store_call_ms),
-    ),
+    custody: owned_custody(client),
     ticket:,
     provider: client.provider,
     steps:,
     call: fn(dispatch) { call_provider(client, dispatch) },
     not_sent: SessionStoreUnavailable,
-    revoke: fn(token) {
-      native.revoke(native.within(client.backend, longest_revocation_ms), token)
-      |> result.map_error(fn(failure) {
-        case failure {
-          protocol.Policy("endpoint_missing") -> refresher.NoRevocationEndpoint
-          // Hellhound does not send this request, now or later.
-          protocol.Policy(_)
-          | protocol.Transport(sent: False, class: "invalid_request")
-          | protocol.Transport(sent: False, class: "invalid_destination")
-          | protocol.Transport(sent: False, class: "insecure_scheme")
-          | protocol.Transport(sent: False, class: "destination_rejected") ->
-            refresher.RevocationRefused
-          // The provider understood the request and will refuse it again.
-          protocol.Endpoint(status:, ..) if status < 500 && status != 429 ->
-            refresher.RevocationRefused
-          _ -> refresher.RevocationFailed
-        }
-      })
-    },
+    revoke: revoke_owned(client, _),
     ended: fn(end) { report_end(client, started, end) },
   )
 }
 
-/// Tokens that a refresh could not save are an event of their own: the caller
-/// has its answer before their end is known.
-fn report_end(client: Client, started: Int, end: refresher.End) -> Nil {
+fn owned_custody(client: Client) -> custody.Custody {
+  custody.Custody(
+    ..client.custody,
+    port: port.within(client.custody.port, longest_store_call_ms),
+  )
+}
+
+/// The backend for a token request, which has `left_ms` in all.
+fn owned_backend(client: Client, left_ms: Int) -> native.Client {
+  native.within_steps(
+    client.backend,
+    request_ms: int.min(left_ms, longest_token_request_ms),
+    key_fetch_ms: int.min(left_ms, longest_key_fetch_ms + 1000),
+  )
+}
+
+fn revoke_owned(
+  client: Client,
+  token: custody.ForProvider,
+) -> Result(Nil, token_owner.NotRevoked) {
+  native.revoke(native.within(client.backend, longest_revocation_ms), token)
+  |> result.map_error(fn(failure) {
+    case failure {
+      protocol.Policy("endpoint_missing") -> token_owner.NoRevocationEndpoint
+      // Hellhound does not send this request, now or later.
+      protocol.Policy(_)
+      | protocol.Transport(sent: False, class: "invalid_request")
+      | protocol.Transport(sent: False, class: "invalid_destination")
+      | protocol.Transport(sent: False, class: "insecure_scheme")
+      | protocol.Transport(sent: False, class: "destination_rejected") ->
+        token_owner.RevocationRefused
+      // The provider understood the request and will refuse it again.
+      protocol.Endpoint(status:, ..) if status < 500 && status != 429 ->
+        token_owner.RevocationRefused
+      _ -> token_owner.RevocationFailed
+    }
+  })
+}
+
+/// Tokens that could not be saved are an event of their own: the caller has its
+/// answer before their end is known.
+fn report_end(client: Client, started: Int, end: token_owner.End) -> Nil {
   let outcome = case end {
-    refresher.Settled -> None
-    refresher.RefreshTokenRevoked -> Some(telemetry.UnsavedTokensRevoked)
-    refresher.AccessTokenLeft(lifetime_stated: True) ->
+    token_owner.Settled -> None
+    token_owner.RefreshTokenRevoked -> Some(telemetry.UnsavedTokensRevoked)
+    token_owner.AccessTokenLeft(lifetime_stated: True) ->
       Some(telemetry.AccessTokenLeft)
-    refresher.AccessTokenLeft(lifetime_stated: False) ->
+    token_owner.AccessTokenLeft(lifetime_stated: False) ->
       Some(telemetry.AccessTokenLeftWithoutLifetime)
-    refresher.RefreshTokenLeft(why) ->
+    token_owner.RefreshTokenLeft(why) ->
       Some(case why {
-        refresher.SkippedAtLogout -> telemetry.RefreshTokenLeftAtLogout
-        refresher.PerhapsInUse -> telemetry.RefreshTokenLeftPerhapsInUse
-        refresher.NoRevocationEndpoint ->
+        token_owner.SkippedAtLogout -> telemetry.RefreshTokenLeftAtLogout
+        token_owner.PerhapsInUse -> telemetry.RefreshTokenLeftPerhapsInUse
+        token_owner.NoRevocationEndpoint ->
           telemetry.RefreshTokenLeftWithoutEndpoint
-        refresher.RevocationRefused | refresher.RevocationFailed ->
+        token_owner.RevocationRefused | token_owner.RevocationFailed ->
           telemetry.RefreshTokenLeftAfterFailure
       })
   }
@@ -2862,12 +2842,7 @@ fn call_provider(
     let reason = quarantine_reason(ResponseRejected(problem))
     refresher.Refused(brought:, reason:)
   }
-  let backend =
-    native.within_steps(
-      client.backend,
-      request_ms: longest_token_request_ms,
-      key_fetch_ms: longest_key_fetch_ms + 1000,
-    )
+  let backend = owned_backend(client, longest_token_request_ms)
   case native.refresh(backend, refresh_token: dispatch.refresh_token) {
     protocol.Issued(brought:, answer: Ok(response)) ->
       case accept_refresh(client, dispatch, response) {

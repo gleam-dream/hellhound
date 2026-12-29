@@ -202,7 +202,7 @@ pub fn long_timeouts_do_not_lengthen_the_hold_test() {
 
 /// End every process of the client at once.
 fn kill(client: hellhound.Client) -> Nil {
-  let assert Ok(refreshes) = process.named(client.names.refresher)
+  let assert Ok(refreshes) = process.named(client.names.token_owners)
   let assert Ok(tree) = process.named(client.names.supervisor)
   let running = supervised_children(refreshes)
   process.kill(tree)

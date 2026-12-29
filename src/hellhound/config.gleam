@@ -396,9 +396,9 @@ pub fn with_allowed_hosts(config: Config, hosts: List(String)) -> Config {
 }
 
 /// Deadline for one provider request, including connection setup. Between
-/// 1 ms and 5 minutes; default 10 s. Inside a refresh a token request has at
-/// most 30 s, and a key fetch or a revocation 10 s. If the provider takes
-/// longer, the user must sign in again.
+/// 1 ms and 5 minutes; default 10 s. Inside a refresh or a login a token
+/// request has at most 30 s, and a key fetch or a revocation 10 s. If the
+/// provider takes longer, the user must sign in again.
 pub fn with_request_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, request_timeout_ms: duration.to_milliseconds(timeout))
 }
@@ -417,14 +417,15 @@ pub fn with_startup_timeout(config: Config, timeout: Duration) -> Config {
 }
 
 /// Bound on one store call. Between 1 ms and 10 minutes; default 5 s, which is
-/// also the most that a store call inside a refresh gets.
+/// also the most that a store call inside a refresh or a login gets.
 pub fn with_store_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, store_timeout_ms: duration.to_milliseconds(timeout))
 }
 
-/// One bound on `complete_login`: store calls, the code exchange, key
-/// refreshes and custody installation together. Between 1 ms and 10
-/// minutes; default 30 s.
+/// One bound on `complete_login`: the code exchange, key refreshes and the save
+/// of the session together. A save that the store did not confirm is repeated
+/// until then, so this is also how long a user waits when the store is down.
+/// Between 1 ms and 10 minutes; default 30 s.
 pub fn with_login_timeout(config: Config, timeout: Duration) -> Config {
   Settings(..config, login_timeout_ms: duration.to_milliseconds(timeout))
 }

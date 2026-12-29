@@ -26,7 +26,6 @@ pub fn identity_key(session: hellhound.Session) -> #(String, String) {
 pub type Handling {
   SendThroughLoginAgain
   TryTheSameOperationLater
-  RunTheCarriedRecovery
   AlertAnOperator
   AnswerBadRequest
 }
@@ -35,7 +34,6 @@ pub fn handle(action: hellhound.Action) -> Handling {
   case action {
     hellhound.Reauthenticate -> SendThroughLoginAgain
     hellhound.RetryLater -> TryTheSameOperationLater
-    hellhound.Recover -> RunTheCarriedRecovery
     hellhound.FixConfiguration -> AlertAnOperator
     hellhound.RejectRequest -> AnswerBadRequest
   }

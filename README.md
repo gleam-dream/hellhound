@@ -171,7 +171,7 @@ pub fn callback(
   case hellhound.complete_login(client, req) {
     // Keep the reference in the application's session.
     Ok(session) -> signed_in(hellhound.session_reference(session))
-    // Reauthenticate, RejectRequest, Recover, ...
+    // Reauthenticate, RejectRequest, ...
     Error(error) -> failed(hellhound.login_error_action(error))
   }
   // Whatever the outcome, the browser drops this login's cookie.
@@ -315,8 +315,8 @@ fn denied(
 ) -> Decision {
   case hellhound.session_error_action(error), error {
     // This includes `RefreshInProgress`: Hellhound keeps the new tokens and
-    // saves them, or gives them up. No session error asks to `Recover`.
-    hellhound.RetryLater, _ | hellhound.Recover, _ -> TryAgainLater
+    // saves them, or gives them up.
+    hellhound.RetryLater, _ -> TryAgainLater
     // The session cannot be used again (its refresh token is revoked or
     // quarantined, or it is gone): end it before redirecting.
     hellhound.Reauthenticate, _ ->
@@ -445,8 +445,10 @@ configuration alone supplies no introspection credentials.
   alert an operator. A long-lived connection checks on each incoming message and
   closes on a timer when the claims pass the bound, without polling while idle.
 - Do not blindly resend a possibly consumed authorization code or refresh token.
-  Branch on `login_error_action` or `session_error_action`; keep errors carrying
-  `Recover` evidence for `recover_custody`.
+  Branch on `login_error_action` or `session_error_action`.
+- Treat `LoginNotSaved` as "sign in again". Hellhound repeats the save of a new
+  session until the login timeout, then asks the provider to revoke the refresh
+  token. At some providers this also signs the user out on other devices.
 - Treat `RefreshInProgress` as "try again later". Hellhound keeps the new tokens
   of a refresh until the store has them. After a crash during a refresh, the
   session answers it for about two minutes (97 s with the default timeouts, at
@@ -457,11 +459,11 @@ configuration alone supplies no introspection credentials.
   user out on other devices. When a save may have worked, Hellhound leaves the
   token, because the session may be using it. The telemetry event
   `unsaved_tokens` reports how it ended.
-- **Give a shutdown enough time.** `hellhound.stop` lets a refresh under way
-  finish: up to 56 s with the default timeouts, and at most 76 s. If your platform
-  kills the program sooner, for example after 30 s, the tokens of that refresh can
-  be lost, and its user signs in again.
-- Inside a refresh the provider has at most 30 s to answer a token request, also
+- **Give a shutdown enough time.** `hellhound.stop` lets a refresh or a login
+  under way finish: up to 56 s with the default timeouts, and at most 76 s. If your platform
+  kills the program sooner, for example after 30 s, its tokens can be lost,
+  and the user signs in again.
+- Inside a refresh or a login the provider has at most 30 s to answer a token request, also
   if `config.with_request_timeout` allows more. With a slower provider, the user
   signs in again.
 - Provider traffic uses verified HTTPS and public destinations by default.

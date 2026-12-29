@@ -1,6 +1,6 @@
 //// Login orchestration against the scripted in-process provider: duplicate
-//// callbacks, expiry, exchange outcomes, identity rejection, custody
-//// recovery and the login bound. Every provider request crosses Hellhound's real TLS transport.
+//// callbacks, expiry, exchange outcomes, identity rejection and the
+//// login bound. Every provider request crosses Hellhound's real TLS transport.
 
 import gleam/dict
 import gleam/dynamic
@@ -19,7 +19,6 @@ import hellhound/config
 import hellhound/internal/secure
 import hellhound/internal/settings
 import hellhound/testing
-import hellhound_store_support as faults
 import hellhound_test_support as support
 
 pub fn settings(provider: support.Provider) -> config.Config {
@@ -302,73 +301,6 @@ pub fn provider_down_before_exchange_is_proven_not_sent_test() {
     reason: hellhound.ConnectionRefused,
   ))) = hellhound.complete_login(client, request)
   hellhound.stop(client)
-}
-
-pub fn lost_custody_acknowledgement_recovers_without_exchange_test() {
-  let provider = support.provider_start(support.Standard)
-  let #(custody, control) = faults.memory()
-  let client =
-    start(
-      settings(provider)
-      |> config.with_store_timeout(duration.milliseconds(200))
-      |> config.with_custody_store(custody)
-      |> config.with_sealing_key(faults.sealing_key()),
-    )
-  let assert Ok(redirect) =
-    hellhound.begin_login(client, hellhound.default_login())
-  let request = authorize(provider, redirect, "custody-code")
-  faults.lose_ack_of(control, 1)
-  let assert Error(hellhound.CustodyUnconfirmed(recovery) as error) =
-    hellhound.complete_login(client, request)
-  assert hellhound.login_error_action(error) == hellhound.Recover
-  let assert Ok(session) = hellhound.recover_custody(client, recovery)
-  // Idempotent: the same command yields the same installed session.
-  let assert Ok(again) = hellhound.recover_custody(client, recovery)
-  assert hellhound.session_reference(session)
-    == hellhound.session_reference(again)
-  assert support.token_requests(provider) == 1
-  // After logout the recovery cannot resurrect the session.
-  let assert Ok(_) =
-    hellhound.logout(client, session, hellhound.default_logout())
-  assert hellhound.recover_custody(client, recovery)
-    == Error(hellhound.RecoveryEnded)
-  // A different client configuration cannot use the recovery.
-  let other_provider = support.provider_start(support.Standard)
-  let other = start(settings(other_provider))
-  assert hellhound.recover_custody(other, recovery)
-    == Error(hellhound.RecoveryForeign)
-  hellhound.stop(other)
-  support.provider_stop(other_provider)
-  hellhound.stop(client)
-  support.provider_stop(provider)
-}
-
-/// A recovery older than the login lifetime is refused, so a stale value
-/// cannot re-install a session whose record has expired.
-pub fn old_custody_recovery_expires_test() {
-  let provider = support.provider_start(support.Standard)
-  let base = support.now_seconds()
-  let clock = support.clock_new(base)
-  let #(custody, control) = faults.memory()
-  let client =
-    start(
-      settings(provider)
-      |> config.with_store_timeout(duration.milliseconds(200))
-      |> config.with_custody_store(custody)
-      |> config.with_sealing_key(faults.sealing_key())
-      |> with_clock(clock),
-    )
-  let assert Ok(redirect) =
-    hellhound.begin_login(client, hellhound.default_login())
-  let request = authorize(provider, redirect, "old-code")
-  faults.lose_ack_of(control, 1)
-  let assert Error(hellhound.CustodyUnconfirmed(recovery)) =
-    hellhound.complete_login(client, request)
-  support.clock_set(clock, base + 601)
-  assert hellhound.recover_custody(client, recovery)
-    == Error(hellhound.RecoveryExpired)
-  hellhound.stop(client)
-  support.provider_stop(provider)
 }
 
 pub fn max_age_requires_recent_authentication_test() {

@@ -77,8 +77,8 @@ fn denied(
 ) -> Decision {
   case hellhound.session_error_action(error), error {
     // This includes `RefreshInProgress`: Hellhound keeps the new tokens and
-    // saves them, or gives them up. No session error asks to `Recover`.
-    hellhound.RetryLater, _ | hellhound.Recover, _ -> TryAgainLater
+    // saves them, or gives them up.
+    hellhound.RetryLater, _ -> TryAgainLater
     // The session cannot be used again (its refresh token is revoked or
     // quarantined, or it is gone): end it before redirecting.
     hellhound.Reauthenticate, _ ->

@@ -9,9 +9,9 @@
 //// | Event | When |
 //// | --- | --- |
 //// | `[hellhound, http, request]` (`http_request`) | an outbound provider request completes or fails |
-//// | `[hellhound, login]` (`login`) | `complete_login` or `recover_custody` returns |
+//// | `[hellhound, login]` (`login`) | `complete_login` returns |
 //// | `[hellhound, refresh]` (`refresh`) | a refresh completes, joins another, or fails |
-//// | `[hellhound, unsaved_tokens]` (`unsaved_tokens`) | a refresh ends with new tokens that the store does not have, or may not have |
+//// | `[hellhound, unsaved_tokens]` (`unsaved_tokens`) | a refresh or a login ends with new tokens that the store does not have, or may not have |
 //// | `[hellhound, current_identity]` (`current_identity`) | a bounded claims read returns, with or without a refresh |
 //// | `[hellhound, logout]` (`logout`) | `logout` ends a session |
 ////
@@ -231,8 +231,9 @@ pub type LoginOutcome {
   LoginExchangeFailed
   /// Tokens arrived but the identity was not accepted.
   LoginIdentityRejected
-  /// Installation was not confirmed; a recovery value was returned.
-  LoginCustodyUnconfirmed
+  /// The store did not confirm the session in time. `unsaved_tokens` follows
+  /// when its tokens are given up.
+  LoginNotSaved
   /// Login was not configured, provider metadata was unavailable, or the
   /// login timed out before the exchange.
   LoginUnavailable
@@ -244,7 +245,7 @@ pub const login_outcomes = [
   LoginDenied,
   LoginExchangeFailed,
   LoginIdentityRejected,
-  LoginCustodyUnconfirmed,
+  LoginNotSaved,
   LoginUnavailable,
 ]
 
@@ -259,7 +260,7 @@ pub fn login() -> sinal.Event(SessionMeasurements, Login) {
           LoginDenied -> "denied"
           LoginExchangeFailed -> "exchange_failed"
           LoginIdentityRejected -> "identity_rejected"
-          LoginCustodyUnconfirmed -> "custody_unconfirmed"
+          LoginNotSaved -> "not_saved"
           LoginUnavailable -> "unavailable"
         }
       }),
@@ -405,13 +406,14 @@ pub fn refresh() -> sinal.Event(SessionMeasurements, Refresh) {
   sinal.event(["hellhound", "refresh"], session_duration(), metadata)
 }
 
-/// `[hellhound, unsaved_tokens]` metadata. Emitted at most once for a refresh,
-/// from its own process, after its caller had an answer.
+/// `[hellhound, unsaved_tokens]` metadata. Emitted at most once for a refresh
+/// or a login, from its own process, after its caller had an answer.
 pub type UnsavedTokens {
   UnsavedTokens(outcome: UnsavedOutcome, correlation: Option(Correlation))
 }
 
-/// What became of the new tokens of a refresh that were not saved.
+/// What became of the new tokens of a refresh or a login that were not saved.
+/// The tokens of a login whose caller ended before the answer count too.
 pub type UnsavedOutcome {
   /// The provider revoked the new refresh token.
   UnsavedTokensRevoked
@@ -425,7 +427,7 @@ pub type UnsavedOutcome {
   /// The provider has no revocation endpoint. The new refresh token stays
   /// valid until it expires there.
   RefreshTokenLeftWithoutEndpoint
-  /// The revocation was refused, or failed until the refresh had to end. The
+  /// The revocation was refused, or failed until the process had to end. The
   /// new refresh token can stay valid until it expires at the provider.
   RefreshTokenLeftAfterFailure
   /// The store may have saved the new refresh token, and then stayed silent.
@@ -445,7 +447,8 @@ pub const unsaved_outcomes = [
 ]
 
 /// The descriptor for `[hellhound, unsaved_tokens]`; `outcome` is a snake_case
-/// binary and `duration_ms` counts from the start of the refresh.
+/// binary and `duration_ms` counts from the start of the refresh or
+/// of the code exchange.
 pub fn unsaved_tokens() -> sinal.Event(SessionMeasurements, UnsavedTokens) {
   let metadata = {
     use outcome <- fields.include(
