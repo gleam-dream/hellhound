@@ -265,7 +265,6 @@ pub fn gun_config(policy: Policy) -> config.Config {
     |> config.with_max_request_body_bytes(max_request_body)
     |> config.with_max_header_bytes(policy.max_header_bytes)
     |> config.with_max_header_count(policy.max_headers)
-    |> config.with_max_response_body_bytes(policy.max_body)
     |> config.with_destination(allowed)
   case policy.resolver {
     Some(resolve) ->
