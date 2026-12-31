@@ -8,7 +8,7 @@ gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 gleam_erlang = ">= 1.0.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
 hellhound = { path = ".." }
-relay = { git = "https://github.com/gleam-dream/relay.git", ref = "a1abe817457b24b735e653bd17e23cc9882521bd" }
+relay = { git = "https://github.com/gleam-dream/relay.git", ref = "71417e3f90378fbcd94353068e9f44a3fb840ce6" }
 sinal = ">= 0.2.0 and < 0.4.0"
 
 [dev-dependencies]
